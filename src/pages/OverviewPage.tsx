@@ -6,6 +6,7 @@ import { PageHead } from '../components/PageHead';
 import { Spinner, Switch } from '../components/ui';
 import { categoryLabel, editionLabel } from '../lib/display';
 import { formatDate, relativeTime, tailPath } from '../lib/format';
+import { MinecraftAccountPanel } from '../components/MinecraftAccountPanel';
 
 export function OverviewPage() {
   const app = useApp();
@@ -39,11 +40,15 @@ export function OverviewPage() {
   const running = app.isRunning(profile.id);
   const recent = app.data.workspace.activity.slice(0, 5);
 
-  const launch = async () => {
+  const launch = async (clean = false) => {
     if (launching || running) return;
     setLaunching(true);
     try {
-      const result = await window.sytronic.launchProfile(profile.id);
+      const result = await window.sytronic.launchProfile(profile.id, { clean });
+      if (clean) {
+        app.toast(t('toast.launchPrepared'), t('toast.launchPreparedClean', { name: profile.name }), 'success');
+        return;
+      }
       const staged = result.staged;
       let detail = t('toast.launchPreparedNone', { name: profile.name });
       if (staged > 0) {
@@ -97,7 +102,13 @@ export function OverviewPage() {
           <div className="eyebrow">{t('overview.currentProfile')}</div>
           <h2>{profile.name}</h2>
           <p className="launch-subline">
-            <span>{profile.loaderType === '3dmigoto' ? t('overview.loader3dmigoto') : t('overview.loaderCustom')}</span>
+            <span>
+              {profile.presetId === 'minecraft'
+                ? t('overview.loaderMinecraft')
+                : profile.loaderType === '3dmigoto'
+                  ? t('overview.loader3dmigoto')
+                  : t('overview.loaderCustom')}
+            </span>
             <span className="dot-separator">·</span>
             <span>{[profile.loaderFamily, editionLabel(t, profile.edition)].filter(Boolean).join(' · ')}</span>
             {running ? (
@@ -107,19 +118,30 @@ export function OverviewPage() {
               </>
             ) : null}
           </p>
-          <div className="launch-path" title={profile.exePath}>
+          <div
+            className="launch-path"
+            title={profile.presetId === 'minecraft' ? profile.minecraftDir || '' : profile.exePath}
+          >
             <FolderOpen size={13} aria-hidden="true" />
-            <span>{tailPath(profile.exePath, 66)}</span>
+            <span>{tailPath(profile.presetId === 'minecraft' ? profile.minecraftDir || '' : profile.exePath, 66)}</span>
           </div>
           <div className="launch-actions">
             <button
               type="button"
               className="btn btn-primary btn-launch"
               disabled={running || launching}
-              onClick={() => void launch()}
+              onClick={() => void launch(false)}
             >
               {running || launching ? <Spinner size={15} /> : <Play size={15} fill="currentColor" />}
               <span>{running ? t('overview.running') : launching ? t('overview.preparing') : t('overview.launch')}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-launch-clean"
+              disabled={running || launching}
+              onClick={() => void launch(true)}
+            >
+              <span>{t('overview.launchClean')}</span>
             </button>
             <span className="launch-note">
               {armed.length > 0
@@ -149,6 +171,8 @@ export function OverviewPage() {
           </div>
         </dl>
       </section>
+
+      {profile.presetId === 'minecraft' ? <MinecraftAccountPanel profile={profile} /> : null}
 
       <div className="dashboard-grid">
         <section className="panel armed-panel">

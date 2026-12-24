@@ -14,6 +14,7 @@ tests/.tray-run-*/
 tests/.i18n-ui-run-*/
 tests/.update-ui-run-*/
 tests/.update-install-run-*/
+tests/.minecraft-ui-run-*/
 tests/.icon-probe/
 tests/.icon-probe-data/
 tests/*.log

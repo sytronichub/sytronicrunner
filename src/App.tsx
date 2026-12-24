@@ -10,6 +10,7 @@ import { Logo, Spinner } from './components/ui';
 import { cleanError } from './lib/errors';
 import { ActivityPage } from './pages/ActivityPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { MinecraftProfilePage } from './pages/MinecraftProfilePage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import type { Bootstrap, Mod, Page } from './types';
@@ -108,6 +109,10 @@ export default function App() {
     );
   }, [data]);
 
+  useEffect(() => {
+    if (page === 'minecraftProfile' && activeProfile?.presetId !== 'minecraft') setPage('overview');
+  }, [page, activeProfile]);
+
   const activeMods = useMemo(() => {
     if (!data || !activeProfile) return [];
     return data.workspace.mods.filter((mod) => mod.profileId === activeProfile.id);
@@ -191,6 +196,9 @@ export default function App() {
       break;
     case 'settings':
       pageContent = <SettingsPage />;
+      break;
+    case 'minecraftProfile':
+      pageContent = <MinecraftProfilePage />;
       break;
     default:
       pageContent = <OverviewPage />;

@@ -242,7 +242,7 @@ try {
   await nav('Overview').click();
   await page.locator('.add-game-button').click();
   await modal().waitFor({ state: 'visible' });
-  assert.equal(await modal().locator('.preset-game-icon').count(), 4, 'known games show their bundled icons');
+  assert.equal(await modal().locator('.preset-game-icon').count(), 5, 'known games show their bundled icons');
   await page.locator('#game-name').fill('Test World');
   await page.locator('#game-exe').fill(path.join(demoDir, 'Starlit Echo Demo.exe'));
   await modal().getByRole('button', { name: 'XXMI / custom launcher' }).click();

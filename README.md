@@ -2,7 +2,7 @@
 
 A minimal, **local-first** mod launcher for anime games on Windows.
 
-Sytronic Runner brings game profiles, a per-profile mod library, and launch-time mod staging into one desktop app. It has no online Workshop, resource catalog, feeds, download manager, or account system. The only content it imports is a folder or `.zip` archive you choose on this PC.
+Sytronic Runner brings game profiles, a per-profile mod library, and launch-time mod staging into one desktop app. It has no online Workshop, resource catalog, feeds, or download manager. Game content comes from files you choose on this PC. Minecraft: Java Edition profiles can sign in with a Microsoft account to launch the game with its official session.
 
 Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronicrunner) · Releases: [latest version](https://github.com/sytronichub/sytronicrunner/releases/latest)
 
@@ -12,9 +12,12 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 ## What it does
 
-- **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves. Every real profile records one of three editions: **China**, **International**, or **Not edition-specific** (the default). The choice is shown beside the loader family.
+- **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves, plus **Minecraft: Java Edition**. Anime-game profiles record one of three editions: **China**, **International**, or **Not edition-specific** (the default).
+- **Clean launch:** every profile has **Launch without mods**. For 3DMigoto / XXMI profiles this starts the game executable directly, bypassing the mod loader and removing previously managed staging; for Minecraft it starts the vanilla parent version with no managed mods.
+- **Minecraft: Java Edition:** choose your own `.minecraft` folder (auto-detection helper and browse button), pick an installed vanilla version or a **mod base** such as Fabric, Quilt, Forge, or NeoForge, and optionally choose Java. A **User profile** page appears in the Workspace navigation for Minecraft, with Microsoft account state, player name, UUID, edition/account type, and a rendered character skin preview.
+- **Minecraft mods:** add `.jar` mod files in Library; name/author/version are read from `fabric.mod.json`, `quilt.mod.json`, `META-INF/mods.toml`, or `mcmod.info` when present. Armed jars are copied into `.minecraft/mods` with managed names; existing user jars are left untouched. The official launcher must have installed the selected Minecraft version, loader, libraries, assets, and client jar once; this app does not download Minecraft or loader binaries.
 - **User-chosen paths:** point a profile at its executable, a 3DMigoto loader folder, or an XXMI / custom launcher executable. Paths can be typed or picked with the native folder picker.
-- **Game images:** known presets (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves) use bundled storefront game icons. For other games, adding or updating a profile extracts the icon embedded in its game `.exe` and uses it in the sidebar and launch panel. If neither is available, the generated geometric tile remains as a fallback.
+- **Game images:** known presets (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves, Minecraft) use bundled official storefront game icons. For other games, adding or updating a profile extracts the icon embedded in its game `.exe` and uses it in the sidebar and launch panel. If neither is available, the generated geometric tile remains as a fallback.
 - **Local imports only:** import a mod folder or a `.zip` archive from this PC. A parent folder containing several mod folders also works, as does a zip pack of mod folders. Nothing is fetched from the web.
 - **Per-profile mod library:** arm or disarm entries, inspect details, filter, search, and remove entries. Imports are copied into the app's own library first. MODs have no thumbnails or generated artwork; the library is deliberately text-first. Author and version are read from `mod.ini` and shown only when the MOD actually provides them — no placeholder author or default version is invented.
 - **Launch-time staging:** armed mods are linked into the loader's `Mods` folder before launch and removed from staging when disarmed. Existing user mods in that folder are never touched.
@@ -24,13 +27,13 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 - **Close prompt:** by default, closing the window asks whether to **Minimize to tray** or **Exit application**, with a **Remember this choice** checkbox. **Settings → When closing the window** can also set **Ask every time**, **Minimize to tray**, or **Exit application** directly.
 - **Five languages:** English, 简体中文, 繁體中文, 日本語, and 한국어. Sytronic Runner follows the Windows display language automatically by default; unsupported languages fall back to English. **Settings → Language** lets you override it at any time.
 - **In-app updates:** **Settings → Updates** checks GitHub Releases and, when a newer release with a verified package exists, downloads it with progress, verifies its SHA-256, replaces the application files while keeping `data`, and restarts the app. Nothing is checked, downloaded, or installed without pressing a button.
-- **Local-first:** no remote mod discovery, no telemetry, and no background network checks.
+- **Local-first:** no remote mod discovery, no telemetry, and no background network checks. Optional Microsoft/Minecraft account requests happen only when you sign in, open a Minecraft user profile, or launch Minecraft.
 
 ## Quick start
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.5.0-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.0-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -58,18 +61,19 @@ If Electron cannot start because the host session forbids its sandbox, set `SYTR
 Other useful commands:
 
 ```powershell
-npm test                  # backend, i18n, and update-check unit tests
+npm test                  # backend, i18n, update, and Minecraft unit tests
 npm run test:ui           # real Electron UI smoke test (needs a desktop session)
 npm run test:tray         # tray icon, close prompt, Remember choice, silent tray/exit
 npm run test:i18n         # system-language detection + manual switching in the UI
 npm run test:update-ui    # updates panel: available release, install button, release link, up-to-date, failure
-npm run test:all          # all five test groups
+npm run test:minecraft-ui # Minecraft profile, mod base/mod import, account panel, user-profile page
+npm run test:all          # every test group
 npm run typecheck
 npm run package           # portable folder + zip in release/
 npm run docs:screenshots  # refresh docs/screenshots from the packaged app
 ```
 
-`npm run test:ui`, `npm run test:tray`, `npm run test:i18n`, and `npm run test:update-ui` use fresh temporary data folders and remove them after passing. To run the same smoke tests against the packaged executable:
+`npm run test:ui`, `npm run test:tray`, `npm run test:i18n`, `npm run test:update-ui`, and `npm run test:minecraft-ui` use fresh temporary data folders and remove them after passing. To run the same smoke tests against the packaged executable:
 
 ```powershell
 $env:SYTRONIC_UI_EXE = "$PWD\release\Sytronic Runner-win32-x64\Sytronic Runner.exe"
@@ -77,6 +81,7 @@ npm run test:ui
 npm run test:tray
 npm run test:i18n
 npm run test:update-ui
+npm run test:minecraft-ui
 ```
 
 The UI smoke runs with Chromium's `--no-sandbox` flag because it is an automated test harness. Normal app use does not pass that flag.
@@ -124,6 +129,21 @@ Only Sytronic-managed entries recorded in `deploy/<profile>.json` are cleaned up
 
 While a profile is running, its profile and mod controls are locked. Close the game first if you need to change them.
 
+## Clean launch
+
+Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher profiles, Sytronic Runner clears its managed staging and starts the profile's game executable directly, without the loader, loader arguments, or MODs. For Minecraft, it removes its own staged JARs and launches the vanilla parent version of the selected version/mod base. Your own mods already in a game folder are never deleted.
+
+## Minecraft: Java Edition
+
+- Add **Minecraft** from the game preset picker. Choose your `.minecraft` folder; it normally contains `versions`, `libraries`, `assets`, and `mods`. The folder can be picked with the native folder dialog.
+- **Minecraft version / MOD base:** Sytronic Runner scans `versions/*/*.json` and groups installed loaders (Fabric, Quilt, Forge, NeoForge) separately from vanilla versions. Pick an installed loader version as your mod base to load JAR mods, or a vanilla version for no loader. Install the game, version, loader, libraries, assets, and client jar once with the official Minecraft launcher first; Sytronic Runner does not download or install Minecraft or loader binaries. Use **Refresh versions** after installing a loader.
+- **Java:** optionally pick `javaw.exe` / `java.exe`. Left empty, Sytronic Runner checks `JAVA_HOME`, `PATH`, and a runtime under the chosen Minecraft folder.
+- **Microsoft account:** sign in from the Minecraft account panel (Overview or User profile). The app uses Microsoft's device-code flow: a code is shown and Microsoft's sign-in page opens in your browser. Your password is entered only on Microsoft's page. The Microsoft → Xbox Live → XSTS → Minecraft services sign-in checks Java Edition ownership and gets your player name, UUID, and XUID. Access tokens are stored encrypted with Electron `safeStorage` in `data/minecraft-account.json` when encryption is available; nothing is stored in plain text. Sign out from the same panel.
+- **User profile:** while a Minecraft profile is active, Workspace navigation gains **User profile** (用户档案). It shows the signed-in Microsoft account, player name, UUID, Java Edition/account type, and a rendered front-view character + face preview built from the active Minecraft skin texture.
+- **MODs:** in Library choose **Add .jar mods** and select one or more JARs. Metadata is read from `fabric.mod.json`, `quilt.mod.json`, `META-INF/mods.toml`, or `mcmod.info`; missing fields stay hidden. Armed JARs are copied to `.minecraft/mods` with `syt_<modId>__<original>.jar` names and cleaned up on the next staging or clean launch. Existing user JARs are left alone.
+- **Launch:** Sytronic Runner builds the classpath and natives from the installed version JSON (including `inheritsFrom` for Fabric/Forge/etc.), checks the client jar, libraries, and asset index, and starts Java with the Microsoft session. If files are missing, it tells you to finish installing that version in the official launcher. The launcher tracks the Java process as the running session.
+- **Platform scope:** Minecraft: Java Edition on Windows only. Bedrock Edition, automatic Java installation, automatic Microsoft account creation, and downloading Minecraft/loaders are not included.
+
 ## Languages
 
 - English (default fallback), 简体中文, 繁體中文, 日本語, and 한국어.
@@ -133,7 +153,7 @@ While a profile is running, its profile and mod controls are locked. Close the g
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.5.0` matches the `v0.5.0` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.0` matches the `v0.6.0` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -148,9 +168,9 @@ This version intentionally has no online mod resource feature:
 
 - No Workshop page, resource catalog, feed URL, source management, or download queue.
 - No remote MOD download, checksum-receipt, or remote-install code in the Electron main process or preload API. The only remote install is Sytronic Runner's own checksum-verified application update described above.
-- Optional outbound requests are the GitHub release check and, if you press the update button, the release zip download. There is no telemetry and no background update timer.
+- Optional outbound requests are the GitHub release check/update download, and Microsoft/Xbox/Minecraft account requests when you sign in, open a Minecraft User profile, or launch Minecraft. There is no telemetry and no background update timer.
 - No bundled downloadable asset archives. The only bundled files are the sample workspace data, the harmless demo executable, icons, and application source.
-- The renderer's CSP does not allow connecting to remote origins. Release metadata, the validated update download, and opening the release link are handled by the main process.
+- The renderer's CSP does not allow connecting to remote origins. Release metadata, the validated update download, opening the release link, Microsoft sign-in, and Minecraft profile/skin fetches are handled by the main process.
 
 Upgrading an older workspace is automatic. Profiles and locally stored mods are kept. Old download records, feed sources, and download/catalog activity entries are removed; old download metadata never returns. Version 3 added the language setting and the three-way close behavior. Version 4 added game editions and removed placeholder author and version values from older local MOD imports. Version 5 (the current schema) makes **Not edition-specific** the default for game editions while keeping any existing China / International choice. An old workspace that only had the old default close behavior starts with **Ask every time** and the system language. Cached archive files that may already exist in a legacy `downloads` folder are not silently deleted; you can remove that folder yourself if you no longer need it.
 
@@ -163,7 +183,11 @@ The default data folder is `data` beside the executable for the portable build (
 | `workspace.json` | Profiles (including edition), library metadata, activity, and settings (schema version 5). |
 | `library/<profileId>/<modId>/` | App-owned copy of each locally imported mod. |
 | `deploy/<profileId>.json` | Managed staging record used to clean up safely. |
+| `deploy/minecraft-<profileId>.json` | Managed Minecraft JAR names currently staged in `.minecraft/mods`. |
 | `icons/<profileId>.png` | Icon extracted from the profile's game executable. |
+| `minecraft-account.json` | Encrypted Microsoft refresh/Minecraft access token and account identity (Electron `safeStorage`). |
+| `minecraft-natives/<profileId>/` | Extracted native libraries for the next Minecraft launch. |
+| `update-cache/<version>/` | Verified in-app update zip, helper script, and update log. |
 | `tools/SytronicIconExtractor.exe` | Runtime copy of the bundled icon helper (Windows). |
 | `runtime/tray.ico` (`.png` on non-Windows) | Runtime copy of the tray icon so Electron can load it outside the asar archive. |
 | `demo-game/` | Copy of the harmless sample executable and its `Mods` folder, created at first run. |
@@ -174,11 +198,12 @@ No telemetry is sent. Sytronic Runner has no built-in facility to download or pu
 
 - **Use mods at your own risk.** Visual mods can still conflict with a game's terms of service and may be detected by anti-cheat, even if they do not change gameplay. Use them only on accounts and in modes where you accept that risk.
 - Sytronic Runner does not bypass anti-cheat, modify game binaries, unlock in-game content, or proxy game traffic to private servers. It is a mod launcher, not a private-server client or a cheat tool.
-- This version imports 3DMigoto-style folders (a folder with `mod.ini` at its root) from directories or `.zip` files. It does not manage arbitrary package formats.
-- Launch session state follows the launcher process that Sytronic Runner starts. It does not inspect or inject into the game process.
+- This version imports 3DMigoto-style folders (a folder with `mod.ini` at its root) from directories or `.zip` files, and Minecraft Java mod JARs through the Minecraft **Add .jar mods** dialog. It does not manage arbitrary package formats.
+- Launch session state follows the launcher or Java process that Sytronic Runner starts. It does not inspect or inject into the game process.
 - The app is Windows-focused (junctions, `.exe` pickers, Windows-style paths). The core modules use cross-platform fallbacks but only Windows is tested and packaged.
 - The UI ships in English, Simplified Chinese, Traditional Chinese, Japanese, and Korean. Unsupported system languages use English.
-- Sytronic Runner is not affiliated with HoYoverse, Kuro Games, Papergames, the Cultivation project, XXMI, 3DMigoto, or any game publisher. Game names are used only to label presets. The bundled preset icons are official storefront artwork used only to identify those games and remain the property of their rights holders; see `resources/preset-icons/README.md` for sources. Other artwork and demo assets are original to this project. Third-party mods and loaders remain under their own licenses.
+- Sytronic Runner is not affiliated with HoYoverse, Kuro Games, Papergames, Mojang, Microsoft, the Cultivation project, XXMI, 3DMigoto, or any game publisher. Game names are used only to label presets. The bundled preset icons are official storefront artwork used only to identify those games and remain the property of their rights holders; see `resources/preset-icons/README.md` for sources. Other artwork and demo assets are original to this project. Third-party mods and loaders remain under their own licenses.
+- Minecraft is a trademark of Mojang Synergies AB. A genuine Microsoft account owning Minecraft: Java Edition is required to sign in and launch. This app never asks for your Microsoft password; sign-in uses Microsoft's device-code page.
 
 ## Design notes
 
@@ -203,20 +228,22 @@ electron/
     deploy.js             Managed staging and d3dx.ini updates
     archive.js            Safe zip/folder reading and mod unit detection
     profiles.js           Profile validation and loader resolution
+    minecraft.js          Minecraft folder scan, version inheritance, JAR metadata, staging, launch arguments
+    minecraft-auth.js     Microsoft device-code login, Xbox/XSTS/Minecraft session, encrypted account storage
     store.js / seeds.js   Versioned workspace persistence and first-run samples
     updates.js            GitHub release metadata check, checksum parsing, Atom fallback, URL validation
     update-installer.js   Verified streaming download + prepares the post-exit helper
     apply-update.ps1      PowerShell helper: replace app files (not data) and relaunch
 resources/
   demo-game/              Tiny C# demo launcher (6 second session)
-  preset-icons/           Game icons for the four known presets (+ source notes)
+  preset-icons/           Game icons for the five known presets (+ source notes)
   seed/seed.json          Six sample library entries
   tools/                  Windows icon-extraction helper (source + compiled exe)
   icon.ico / icon.png     Original app icon
 shared/
   i18n.js                 English, 简体中文, 繁體中文, 日本語, 한국어 strings + locale helpers
 src/
-  App.tsx, pages/         React UI (Overview, Library, Activity, Settings)
+  App.tsx, pages/         React UI (Overview, Library, Activity, Settings, Minecraft User profile)
   components/             Sidebar, dialogs, close prompt, drawer, icon components
   styles.css              Neutral desktop utility styling
 scripts/
@@ -232,10 +259,12 @@ tests/
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
+  minecraft.test.mjs      5 Minecraft folder/auth-chain/launch-argument/JAR/staging/clean-launch tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages
   update-ui-smoke.mjs     Updates panel against a local fake GitHub feed, including the install button
+  minecraft-ui-smoke.mjs  Minecraft profile, mod base, JAR import, account panel, and User profile page
 ```
 
 ## Screenshots
@@ -248,6 +277,8 @@ tests/
 | **Add a game:** presets fill labels and loader family; pick China, International, or Not edition-specific and your own paths. | **Settings:** storage, language, close behavior, launch behavior, updates, and safety notes. |
 | ![Close prompt](docs/screenshots/close-prompt.png) | ![Simplified Chinese settings](docs/screenshots/zh-CN-settings.png) |
 | **Close prompt:** choose tray or exit, with an optional Remember this choice. | **简体中文:** the UI follows a Chinese system language automatically. |
+| ![Minecraft profile](docs/screenshots/minecraft-profile.png) | ![Minecraft User profile](docs/screenshots/minecraft-user-profile.png) |
+| **Minecraft:** official game icon, installed version/mod base, clean launch, JAR mods, and Microsoft sign-in. | **User profile:** a Minecraft-only Workspace page; signed in it shows player info and the rendered skin. |
 
 ## License
 

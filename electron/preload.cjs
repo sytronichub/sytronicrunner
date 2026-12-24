@@ -27,7 +27,14 @@ contextBridge.exposeInMainWorld('sytronic', {
   toggleMod: (modId, enabled) => invoke('mods:toggle', modId, enabled),
   removeMod: (modId) => invoke('mods:remove', modId),
 
-  launchProfile: (profileId) => invoke('launch:profile', profileId),
+  launchProfile: (profileId, options) => invoke('launch:profile', profileId, options),
+  scanMinecraftVersions: (gameDir) => invoke('minecraft:scan', gameDir),
+  importMinecraftMods: (profileId) => invoke('dialog:pick-minecraft-mods', profileId),
+  startMinecraftLogin: () => invoke('minecraft:login-start'),
+  pollMinecraftLogin: () => invoke('minecraft:login-poll'),
+  openMinecraftLogin: () => invoke('minecraft:open-login'),
+  logoutMinecraft: () => invoke('minecraft:logout'),
+  getMinecraftProfile: () => invoke('minecraft:profile-info'),
 
   updateSettings: (patch) => invoke('settings:update', patch),
   openDataFolder: () => invoke('app:open-data-folder'),

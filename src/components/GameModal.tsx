@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { FolderOpen, LoaderCircle, Trash2 } from 'lucide-react';
 import { useApp } from '../app-context';
-import type { GameEdition, GameProfile, LoaderType, Preset } from '../types';
+import type { GameEdition, GameProfile, LoaderType, MinecraftVersionInfo, Preset } from '../types';
 import { basename, dirname, joinPath } from '../lib/format';
 import { ArtTile, Modal } from './ui';
 
@@ -15,6 +15,9 @@ interface GameFormState {
   loaderPath: string;
   loaderArgs: string;
   modsDir: string;
+  minecraftDir: string;
+  minecraftVersion: string;
+  javaPath: string;
   accent: string;
   art: string;
 }
@@ -31,6 +34,9 @@ function initialForm(profile: GameProfile | null): GameFormState {
       loaderPath: '',
       loaderArgs: '',
       modsDir: '',
+      minecraftDir: '',
+      minecraftVersion: '',
+      javaPath: '',
       accent: '#6D747A',
       art: 'graphite',
     };
@@ -45,6 +51,9 @@ function initialForm(profile: GameProfile | null): GameFormState {
     loaderPath: profile.loaderType === 'custom' ? profile.loaderPath : '',
     loaderArgs: profile.loaderArgs || '',
     modsDir: profile.loaderType === 'custom' ? profile.modsDir : '',
+    minecraftDir: profile.minecraftDir || '',
+    minecraftVersion: profile.minecraftVersion || '',
+    javaPath: profile.javaPath || '',
     accent: profile.accent,
     art: profile.art,
   };
@@ -72,7 +81,41 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [form, setForm] = useState<GameFormState>(() => initialForm(profile));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [minecraftVersions, setMinecraftVersions] = useState<MinecraftVersionInfo[]>([]);
+  const [minecraftScanError, setMinecraftScanError] = useState<string | null>(null);
+  const [scanningMinecraft, setScanningMinecraft] = useState(false);
   const isSample = profile?.presetId === 'sample';
+  const isMinecraft = form.presetId === 'minecraft';
+
+  const scanMinecraft = async (gameDir: string) => {
+    if (!gameDir.trim()) {
+      setMinecraftVersions([]);
+      setMinecraftScanError(null);
+      return;
+    }
+    setScanningMinecraft(true);
+    try {
+      const list = await window.sytronic.scanMinecraftVersions(gameDir);
+      setMinecraftVersions(list);
+      setMinecraftScanError(null);
+      setForm((current) => {
+        if (current.presetId !== 'minecraft') return current;
+        if (current.minecraftVersion && list.some((version) => version.id === current.minecraftVersion)) return current;
+        return { ...current, minecraftVersion: list[0]?.id || '' };
+      });
+    } catch (caught) {
+      setMinecraftVersions([]);
+      setMinecraftScanError(app.cleanError(caught));
+    } finally {
+      setScanningMinecraft(false);
+    }
+  };
+
+  useEffect(() => {
+    if (profile?.presetId === 'minecraft' && profile.minecraftDir) void scanMinecraft(profile.minecraftDir);
+    // Scan once when editing an existing Minecraft profile.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const update = <K extends keyof GameFormState>(key: K, value: GameFormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -83,6 +126,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     setForm((current) => ({
       ...current,
       presetId: preset.id,
+      loaderType: current.loaderType === 'minecraft' ? '3dmigoto' : current.loaderType,
       accent: preset.accent,
       art: preset.art,
       name: profile ? current.name || preset.name : preset.name,
@@ -94,6 +138,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     setForm((current) => ({
       ...current,
       presetId: 'custom',
+      loaderType: current.loaderType === 'minecraft' ? '3dmigoto' : current.loaderType,
       accent: profile ? current.accent : '#6D747A',
       art: profile ? current.art : 'graphite',
     }));
@@ -125,6 +170,22 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       defaultPath: form.loaderDir || undefined,
     });
     if (chosen) update('loaderDir', chosen);
+  };
+
+  const chooseMinecraftFolder = async () => {
+    const chosen = await window.sytronic.pickFolder({
+      title: t('minecraft.folder'),
+      defaultPath: form.minecraftDir || undefined,
+    });
+    if (!chosen) return;
+    setForm((current) => ({ ...current, minecraftDir: chosen, minecraftVersion: '' }));
+    if (error) setError(null);
+    await scanMinecraft(chosen);
+  };
+
+  const chooseJavaExecutable = async () => {
+    const chosen = await window.sytronic.pickExecutable({ title: t('minecraft.java') });
+    if (chosen) update('javaPath', chosen);
   };
 
   const chooseCustomLauncher = async () => {
@@ -163,21 +224,40 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     if (busy) return;
     setBusy(true);
     setError(null);
-    const payload: Record<string, unknown> = {
-      name: form.name,
-      presetId: isSample ? 'sample' : form.presetId,
-      edition: isSample ? null : form.edition,
-      exePath: form.exePath,
-      loaderType: form.loaderType,
-      loaderArgs: form.loaderType === 'custom' ? form.loaderArgs : '',
-      accent: form.accent,
-      art: form.art,
-    };
-    if (form.loaderType === '3dmigoto') {
-      payload.loaderDir = form.loaderDir;
+    if (!isSample && form.presetId === 'minecraft' && (!form.minecraftDir.trim() || !form.minecraftVersion)) {
+      setError(t('minecraft.fieldsRequired'));
+      setBusy(false);
+      return;
+    }
+    let payload: Record<string, unknown>;
+    if (!isSample && form.presetId === 'minecraft') {
+      payload = {
+        name: form.name,
+        presetId: 'minecraft',
+        minecraftDir: form.minecraftDir,
+        minecraftVersion: form.minecraftVersion,
+        javaPath: form.javaPath,
+        accent: form.accent,
+        art: form.art,
+        edition: null,
+      };
     } else {
-      payload.loaderPath = form.loaderPath;
-      payload.modsDir = form.modsDir;
+      payload = {
+        name: form.name,
+        presetId: isSample ? 'sample' : form.presetId,
+        edition: isSample ? null : form.edition,
+        exePath: form.exePath,
+        loaderType: form.loaderType,
+        loaderArgs: form.loaderType === 'custom' ? form.loaderArgs : '',
+        accent: form.accent,
+        art: form.art,
+      };
+      if (form.loaderType === '3dmigoto') {
+        payload.loaderDir = form.loaderDir;
+      } else {
+        payload.loaderPath = form.loaderPath;
+        payload.modsDir = form.modsDir;
+      }
     }
     try {
       if (profile) {
@@ -212,6 +292,9 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   };
 
   const selectedPreset = presets.find((preset) => preset.id === form.presetId) || null;
+  const minecraftModBases = minecraftVersions.filter((version) => version.loader !== 'vanilla');
+  const minecraftVanillaVersions = minecraftVersions.filter((version) => version.loader === 'vanilla');
+  const selectedMinecraftVersion = minecraftVersions.find((version) => version.id === form.minecraftVersion) || null;
   const footer = (
     <>
       {profile ? (
@@ -283,12 +366,16 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
               </button>
             </div>
             <p className="field-help">
-              {selectedPreset ? t('game.presetNote', { family: selectedPreset.loaderFamily }) : t('game.customNote')}
+              {selectedPreset
+                ? t(selectedPreset.id === 'minecraft' ? 'game.presetNoteMinecraft' : 'game.presetNote', {
+                    family: selectedPreset.loaderFamily,
+                  })
+                : t('game.customNote')}
             </p>
           </div>
         )}
 
-        {!isSample ? (
+        {!isSample && form.presetId !== 'minecraft' ? (
           <div className="form-field">
             <span className="field-label" id="game-edition-label">
               {t('game.edition')}
@@ -332,6 +419,111 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
           />
         </div>
 
+        {form.presetId === 'minecraft' ? (
+          <>
+            <div className="form-field">
+              <label className="field-label" htmlFor="mc-dir">
+                {t('minecraft.folder')}
+              </label>
+              <div className="path-input-row">
+                <input
+                  id="mc-dir"
+                  className="text-input path-input"
+                  value={form.minecraftDir}
+                  onChange={(event) => update('minecraftDir', event.target.value)}
+                  placeholder="C:\Users\You\AppData\Roaming\.minecraft"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button type="button" className="btn btn-secondary btn-compact" onClick={chooseMinecraftFolder}>
+                  <FolderOpen size={14} />
+                  <span>{t('common.browse')}</span>
+                </button>
+              </div>
+              <p className="field-help">{t('minecraft.folderHelp')}</p>
+            </div>
+
+            <div className="form-field">
+              <div className="field-label-row">
+                <label className="field-label" htmlFor="mc-version">
+                  {t('minecraft.version')}
+                </label>
+                <button
+                  type="button"
+                  className="text-link"
+                  disabled={scanningMinecraft}
+                  onClick={() => void scanMinecraft(form.minecraftDir)}
+                >
+                  {scanningMinecraft ? t('minecraft.scanning') : t('minecraft.refresh')}
+                </button>
+              </div>
+              <select
+                id="mc-version"
+                className="text-input"
+                value={form.minecraftVersion}
+                onChange={(event) => update('minecraftVersion', event.target.value)}
+                disabled={minecraftVersions.length === 0}
+              >
+                <option value="">
+                  {minecraftVersions.length === 0 ? t('minecraft.noVersions') : t('minecraft.chooseVersion')}
+                </option>
+                {minecraftModBases.length > 0 ? (
+                  <optgroup label={t('minecraft.modBases')}>
+                    {minecraftModBases.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        {version.loader.toUpperCase()} · {version.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {minecraftVanillaVersions.length > 0 ? (
+                  <optgroup label={t('minecraft.vanillaVersions')}>
+                    {minecraftVanillaVersions.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        {version.id} · {t('minecraft.vanilla')}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+              </select>
+              <p className="field-help">{t('minecraft.versionHelp')}</p>
+              {selectedMinecraftVersion ? (
+                <p className="field-help minecraft-base-value">
+                  {t('minecraft.modBaseValue', {
+                    base:
+                      selectedMinecraftVersion.loader === 'vanilla'
+                        ? t('minecraft.vanilla')
+                        : selectedMinecraftVersion.loader.toUpperCase(),
+                  })}
+                </p>
+              ) : null}
+              {minecraftScanError ? <p className="field-help field-help--error">{minecraftScanError}</p> : null}
+            </div>
+
+            <div className="form-field">
+              <label className="field-label" htmlFor="mc-java">
+                {t('minecraft.java')} <span className="field-optional">{t('game.optional')}</span>
+              </label>
+              <div className="path-input-row">
+                <input
+                  id="mc-java"
+                  className="text-input path-input"
+                  value={form.javaPath}
+                  onChange={(event) => update('javaPath', event.target.value)}
+                  placeholder="C:\Program Files\Java\jdk-21\bin\javaw.exe"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button type="button" className="btn btn-secondary btn-compact" onClick={chooseJavaExecutable}>
+                  <FolderOpen size={14} />
+                  <span>{t('common.browse')}</span>
+                </button>
+              </div>
+              <p className="field-help">{t('minecraft.javaHelp')}</p>
+            </div>
+          </>
+        ) : (
+          <>
         <div className="form-field">
           <label className="field-label" htmlFor="game-exe">
             {t('game.executable')}
@@ -465,6 +657,8 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
               </div>
             </div>
             <p className="field-help">{t('game.customHelp')}</p>
+          </>
+        )}
           </>
         )}
 

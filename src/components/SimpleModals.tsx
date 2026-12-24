@@ -9,14 +9,39 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
   const app = useApp();
   const { t } = app;
   const profile = app.activeProfile;
-  const [busy, setBusy] = useState<'folder' | 'zip' | null>(null);
+  const [busy, setBusy] = useState<'folder' | 'zip' | 'jar' | null>(null);
   if (!profile) return null;
+  const isMinecraft = profile.presetId === 'minecraft';
 
   const importFrom = async (kind: 'folder' | 'zip') => {
     if (busy) return;
     setBusy(kind);
     try {
       const result = await window.sytronic.importMods(profile.id, kind);
+      if (result.cancelled) return;
+      const added = result.added?.length ?? 0;
+      if (added > 0) {
+        app.toast(
+          t(added === 1 ? 'toast.modsImportedOne' : 'toast.modsImportedOther', { count: added }),
+          t('toast.modsImportedDetail', { name: profile.name }),
+          'success',
+        );
+      } else {
+        app.toast(t('toast.nothingImported'), t('toast.nothingImportedDetail'), 'neutral');
+      }
+      onClose();
+    } catch (caught) {
+      app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const importJars = async () => {
+    if (busy) return;
+    setBusy('jar');
+    try {
+      const result = await window.sytronic.importMinecraftMods(profile.id);
       if (result.cancelled) return;
       const added = result.added?.length ?? 0;
       if (added > 0) {
@@ -44,30 +69,45 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
       width={510}
       closeDisabled={Boolean(busy)}
     >
-      <div className="choice-list">
-        <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importFrom('folder')}>
-          <span className="choice-icon">
-            <FolderInput size={19} />
-          </span>
-          <span className="choice-copy">
-            <strong>{t('addMods.folderTitle')}</strong>
-            <span>{t('addMods.folderBody')}</span>
-          </span>
-          <span className="choice-tail">{busy === 'folder' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
-        </button>
+      {isMinecraft ? (
+        <div className="choice-list">
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importJars()}>
+            <span className="choice-icon">
+              <FileArchive size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.minecraftTitle')}</strong>
+              <span>{t('addMods.minecraftBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'jar' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="choice-list">
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importFrom('folder')}>
+            <span className="choice-icon">
+              <FolderInput size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.folderTitle')}</strong>
+              <span>{t('addMods.folderBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'folder' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
 
-        <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importFrom('zip')}>
-          <span className="choice-icon">
-            <FileArchive size={19} />
-          </span>
-          <span className="choice-copy">
-            <strong>{t('addMods.zipTitle')}</strong>
-            <span>{t('addMods.zipBody')}</span>
-          </span>
-          <span className="choice-tail">{busy === 'zip' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
-        </button>
-      </div>
-      <p className="modal-footnote">{t('addMods.footnote')}</p>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importFrom('zip')}>
+            <span className="choice-icon">
+              <FileArchive size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.zipTitle')}</strong>
+              <span>{t('addMods.zipBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'zip' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+        </div>
+      )}
+      <p className="modal-footnote">{isMinecraft ? t('addMods.minecraftFootnote') : t('addMods.footnote')}</p>
     </Modal>
   );
 }

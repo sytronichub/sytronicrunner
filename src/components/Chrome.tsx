@@ -9,6 +9,7 @@ import {
   Library,
   Plus,
   Settings,
+  User,
   X,
 } from 'lucide-react';
 import { useApp, type ToastItem } from '../app-context';
@@ -47,6 +48,9 @@ export function Sidebar() {
   const { data, page, setPage, t } = app;
   const { profiles, activeProfileId } = data.workspace;
   const running = data.runtime.runningProfileIds;
+  const navItems: NavItem[] = app.activeProfile?.presetId === 'minecraft'
+    ? [...PRIMARY_NAV, { id: 'minecraftProfile', labelKey: 'nav.minecraftProfile', icon: User }]
+    : PRIMARY_NAV;
 
   return (
     <aside className="sidebar" aria-label={t('topbar.workspace')}>
@@ -55,7 +59,7 @@ export function Sidebar() {
           <span>{t('nav.workspace')}</span>
         </div>
         <nav className="primary-nav" aria-labelledby="workspace-nav-label">
-          {PRIMARY_NAV.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const active = page === item.id;
             return (
@@ -143,6 +147,7 @@ export function PageTopBar() {
     library: 'topbar.pageLibrary',
     activity: 'topbar.pageActivity',
     settings: 'topbar.pageSettings',
+    minecraftProfile: 'topbar.pageMinecraftProfile',
   };
 
   return (

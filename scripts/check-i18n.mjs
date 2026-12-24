@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { messages, SUPPORTED_LANGUAGES } from '../shared/i18n.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const namespaces = ['app', 'titlebar', 'nav', 'topbar', 'toast', 'overview', 'onboarding', 'library', 'addMods', 'detail', 'category', 'activity', 'game', 'settings', 'closePrompt', 'tray', 'common', 'edition'];
+const namespaces = ['app', 'titlebar', 'nav', 'topbar', 'toast', 'overview', 'onboarding', 'library', 'addMods', 'detail', 'category', 'activity', 'game', 'settings', 'closePrompt', 'tray', 'common', 'edition', 'minecraft'];
 const keyPattern = new RegExp(`['"]((?:${namespaces.join('|')})\\.[a-zA-Z0-9_.]+)['"]`, 'g');
 
 function walk(dir, result = []) {

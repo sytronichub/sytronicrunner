@@ -3050,6 +3050,254 @@ code {
   }
 }
 
+.btn-launch-clean {
+  height: 37px;
+}
+
+.minecraft-account-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px 19px;
+}
+
+.minecraft-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.minecraft-account-copy {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.minecraft-account-copy h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #282d30;
+}
+
+.minecraft-account-copy p {
+  max-width: 760px;
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.minecraft-version-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #edf2e9;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  color: #4e6b50;
+}
+
+.minecraft-account-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.minecraft-account-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #44634b;
+  font-size: 12px;
+}
+
+.minecraft-login-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.minecraft-login-copy {
+  flex: 1 1 360px;
+}
+
+.minecraft-login-copy strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #2b3133;
+}
+
+.minecraft-login-copy p {
+  margin: 3px 0 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.minecraft-user-code {
+  display: inline-block;
+  padding: 4px 9px;
+  border: 1px solid #dedbd2;
+  border-radius: 5px;
+  background: #faf9f6;
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: #242a2c;
+  user-select: all;
+}
+
+.minecraft-login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.minecraft-account-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #8e4d32;
+}
+
+.page--minecraft-profile .minecraft-account-panel {
+  margin-top: 0;
+}
+
+.minecraft-profile-card {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-top: 16px;
+  padding: 20px;
+}
+
+.minecraft-profile-skin {
+  flex: none;
+  width: 190px;
+  min-height: 272px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e3e5dc;
+  border-radius: 8px;
+  background: linear-gradient(160deg, #eef2e8, #dfe8dd);
+}
+
+.minecraft-skin-preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+}
+
+.minecraft-skin-body {
+  width: 112px;
+  height: 224px;
+  image-rendering: pixelated;
+}
+
+.minecraft-skin-face {
+  width: 64px;
+  height: 64px;
+  border-radius: 4px;
+  image-rendering: pixelated;
+  box-shadow: 0 2px 8px rgba(33, 46, 35, 0.18);
+}
+
+.minecraft-skin-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #7a837c;
+  text-align: center;
+}
+
+.minecraft-profile-info {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
+.minecraft-profile-info h2 {
+  margin: 7px 0 14px;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #202528;
+}
+
+.minecraft-profile-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.minecraft-profile-facts > div {
+  min-width: 0;
+}
+
+.minecraft-profile-facts dt {
+  margin-bottom: 3px;
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: #979c99;
+  text-transform: uppercase;
+}
+
+.minecraft-profile-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #444d48;
+}
+
+.minecraft-profile-facts code {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #5b665f;
+}
+
+.minecraft-skin-caption {
+  margin: 16px 0 0;
+  font-size: 11px;
+  color: #7b857e;
+}
+
+.minecraft-profile-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 11.5px;
+  color: #8e4d32;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

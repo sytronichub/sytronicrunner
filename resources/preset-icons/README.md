@@ -10,5 +10,6 @@ They remain the property of their respective rights holders and are used only to
 | `starrail.png` | Honkai: Star Rail | COGNOSPHERE / HoYoverse | App Store artwork: `https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ac/a1/68/aca16826-6fa8-ecca-3730-5ea4578e35b4/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.png` |
 | `zzz.png` | Zenless Zone Zero | COGNOSPHERE / HoYoverse | App Store artwork: `https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/ee/ae/db/eeaedbac-7857-3798-b6ff-de536ff16c77/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.png` |
 | `wuwa.png` | Wuthering Waves | KURO GAMES | App Store artwork: `https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0a/2e/7c/0a2e7c43-24ce-d8b3-ad4c-cb238014a9e4/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.png` |
+| `minecraft.png` | Minecraft | Mojang Studios / Microsoft | App Store artwork: `https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/d6/db/8d/d6db8ddf-4c14-6966-97c8-8bca2e3fcb18/AppIcon-0-0-1x_U007emarketing-0-10-0-85-220.png/512x512bb.jpg` |
 
 For any other game, or if one of these files is missing, Sytronic Runner falls back to the icon embedded in the executable the user selected. If that cannot be read either, the generated geometric tile is used.

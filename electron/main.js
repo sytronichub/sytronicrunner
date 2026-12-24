@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
@@ -13,6 +13,8 @@ import {
   downloadReleaseAsset,
   prepareUpdateInstaller,
 } from './core/update-installer.js';
+import { isMinecraftProfile, listMinecraftVersions } from './core/minecraft.js';
+import { MinecraftAuthManager } from './core/minecraft-auth.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -68,6 +70,7 @@ let isQuitting = false;
 let helperPath = null;
 let systemLanguage = 'en';
 let rendererReady = false;
+let minecraftAuth = null;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -205,6 +208,7 @@ async function prepareIconHelper() {
  */
 async function extractProfileIcon(profile, { clearOnFailure = false } = {}) {
   if (!store) return false;
+  if (isMinecraftProfile(profile)) return false;
   const iconsDir = path.join(store.dataDir, 'icons');
   fs.mkdirSync(iconsDir, { recursive: true });
   const target = iconFile(profile.id);
@@ -342,6 +346,7 @@ function createWindow() {
 function registerIpc() {
   let updateInstallInProgress = false;
   let activeUpdateControl = null;
+  let minecraftLoginPrompt = null;
   handle('bootstrap', () => service.snapshot());
 
   handle('dialog:pick-executable', async (options = {}) => {
@@ -383,6 +388,96 @@ function registerIpc() {
     throw new Error('Choose a folder or zip archive.');
   });
 
+  handle('dialog:pick-minecraft-mods', async (profileId) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Minecraft mod JARs',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Minecraft mods', extensions: ['jar'] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) return { cancelled: true };
+    return service.importMinecraftMods(profileId, result.filePaths);
+  });
+
+  handle('minecraft:scan', (gameDir) => listMinecraftVersions(gameDir));
+
+  handle('minecraft:login-start', async () => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const prompt = await minecraftAuth.startLogin();
+    minecraftLoginPrompt = prompt.verificationUri;
+    try {
+      const url = new URL(prompt.verificationUri);
+      if (url.protocol === 'https:' && (url.hostname === 'www.microsoft.com' || url.hostname === 'microsoft.com')) {
+        await shell.openExternal(url.toString());
+      }
+    } catch {
+      /* the code is still shown in the app if the browser cannot be opened */
+    }
+    return prompt;
+  });
+
+  handle('minecraft:login-poll', async () => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const result = await minecraftAuth.pollLogin();
+    if (result.status === 'success') {
+      service.minecraftAccount = minecraftAuth.getAccount();
+      service.emitChanged();
+      minecraftLoginPrompt = null;
+    }
+    if (result.status === 'expired' || result.status === 'declined') minecraftLoginPrompt = null;
+    return result;
+  });
+
+  handle('minecraft:open-login', async () => {
+    if (!minecraftLoginPrompt) return false;
+    try {
+      const url = new URL(minecraftLoginPrompt);
+      if (url.protocol !== 'https:' || !['www.microsoft.com', 'microsoft.com'].includes(url.hostname)) return false;
+      await shell.openExternal(url.toString());
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  handle('minecraft:logout', () => {
+    if (!minecraftAuth) return false;
+    minecraftAuth.logout();
+    service.minecraftAccount = null;
+    service.emitChanged();
+    return true;
+  });
+
+  handle('minecraft:profile-info', async () => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const info = await minecraftAuth.getProfileInfo();
+    const skin = info.skins.find((item) => item.state === 'ACTIVE') || info.skins[0] || null;
+    let dataUrl = null;
+    if (skin?.url) {
+      try {
+        const url = new URL(skin.url);
+        if (
+          (url.protocol === 'https:' || url.protocol === 'http:') &&
+          ['textures.minecraft.net', 's3.amazonaws.com'].includes(url.hostname)
+        ) {
+          const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+          if (response.ok) {
+            const bytes = Buffer.from(await response.arrayBuffer());
+            if (bytes.length <= 2 * 1024 * 1024 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+              dataUrl = `data:image/png;base64,${bytes.toString('base64')}`;
+            }
+          }
+        }
+      } catch {
+        /* profile text still renders when the skin texture cannot be fetched */
+      }
+    }
+    return {
+      id: info.id,
+      name: info.name,
+      skin: skin ? { state: skin.state, url: skin.url, dataUrl } : null,
+    };
+  });
+
   handle('game:create', async (input) => {
     const profile = service.addProfile(input);
     await extractProfileIcon(profile, { clearOnFailure: false });
@@ -405,7 +500,16 @@ function registerIpc() {
   handle('mods:toggle', (modId, enabled) => service.toggleMod(modId, enabled));
   handle('mods:remove', (modId) => service.removeMod(modId));
 
-  handle('launch:profile', (profileId) => service.launchProfile(profileId));
+  handle('launch:profile', async (profileId, options = {}) => {
+    const profile = service.profile(profileId);
+    if (isMinecraftProfile(profile)) {
+      if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+      const session = await minecraftAuth.ensureSession();
+      service.minecraftAccount = minecraftAuth.getAccount();
+      return service.launchProfile(profileId, { ...(options || {}), minecraftSession: session });
+    }
+    return service.launchProfile(profileId, options || {});
+  });
 
   handle('settings:update', (patch) => service.updateSettings(patch || {}));
 
@@ -640,6 +744,13 @@ async function start() {
     version: app.getVersion(),
     systemLanguage,
   });
+  minecraftAuth = new MinecraftAuthManager({ dataDir, safeStorage });
+  try {
+    await minecraftAuth.load();
+  } catch {
+    /* A failed account read leaves the app signed out. */
+  }
+  service.minecraftAccount = minecraftAuth.getAccount();
   helperPath = await prepareIconHelper();
   await ensureMissingProfileIcons();
   service.on('changed', () => {

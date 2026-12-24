@@ -13,6 +13,14 @@ import {
 import { buildProfileRecord } from './profiles.js';
 import { clearManagedDeployment, patchD3dxIni, readDeployment, stageMods } from './deploy.js';
 import { PRESETS } from './presets.js';
+import {
+  buildMinecraftLaunch,
+  clearMinecraftDeployment,
+  isMinecraftProfile,
+  parseMinecraftModMetadata,
+  readMinecraftDeployment,
+  stageMinecraftMods,
+} from './minecraft.js';
 import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
 import {
   clampText,
@@ -23,7 +31,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.5.0', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.0', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -32,6 +40,7 @@ export class RunnerService extends EventEmitter {
     this.systemLanguage = normalizeLanguage(systemLanguage);
     this.running = new Map();
     this.presetIcons = new Map();
+    this.minecraftAccount = null;
     for (const preset of PRESETS) {
       try {
         const bytes = fs.readFileSync(path.join(this.resourcesDir, 'preset-icons', `${preset.id}.png`));
@@ -58,6 +67,7 @@ export class RunnerService extends EventEmitter {
         version: this.version,
         platform: process.platform,
         systemLanguage: this.systemLanguage,
+        minecraftAccount: this.minecraftAccount || null,
       },
     };
   }
@@ -136,8 +146,14 @@ export class RunnerService extends EventEmitter {
       existing.loaderPath !== next.loaderPath ||
       existing.loaderArgs !== next.loaderArgs ||
       existing.modsDir !== next.modsDir ||
-      existing.loaderType !== next.loaderType;
-    if (pathsChanged) clearManagedDeployment(this.dataDir, existing);
+      existing.loaderType !== next.loaderType ||
+      existing.minecraftDir !== next.minecraftDir ||
+      existing.minecraftVersion !== next.minecraftVersion ||
+      existing.javaPath !== next.javaPath;
+    if (pathsChanged) {
+      if (isMinecraftProfile(existing)) clearMinecraftDeployment(this.dataDir, existing);
+      else clearManagedDeployment(this.dataDir, existing);
+    }
     Object.assign(existing, next);
     this.store.log('profile', 'Profile updated', `${next.name} · next launch uses the new setup`);
     this.store.save();
@@ -148,7 +164,8 @@ export class RunnerService extends EventEmitter {
   removeProfile(profileId) {
     const profile = this.profile(profileId);
     this.ensureNotRunning(profileId);
-    clearManagedDeployment(this.dataDir, profile);
+    if (isMinecraftProfile(profile)) clearMinecraftDeployment(this.dataDir, profile);
+    else clearManagedDeployment(this.dataDir, profile);
     const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profileId);
     this.store.state.mods = this.store.state.mods.filter((mod) => mod.profileId !== profileId);
     fs.rmSync(path.join(this.dataDir, 'library', profileId), { recursive: true, force: true });
@@ -227,6 +244,7 @@ export class RunnerService extends EventEmitter {
       `${added.length} added to ${profile.name} from local files · unarmed`,
     );
     this.store.save();
+    this.emitChanged();
     return { added };
   }
 
@@ -250,6 +268,62 @@ export class RunnerService extends EventEmitter {
     return result;
   }
 
+  importMinecraftMods(profileId, sourcePaths) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('JAR mods can only be added to a Minecraft profile.');
+    this.ensureNotRunning(profileId);
+    const paths = Array.isArray(sourcePaths) ? sourcePaths : [];
+    const added = [];
+    const now = new Date().toISOString();
+    try {
+      for (const sourcePath of paths) {
+        const source = path.resolve(String(sourcePath || ''));
+        if (path.extname(source).toLowerCase() !== '.jar') throw new Error('Choose Minecraft .jar mod files.');
+        const stat = fs.statSync(source);
+        if (!stat.isFile()) throw new Error('A selected Minecraft mod is not a file.');
+        if (stat.size > 256 * 1024 * 1024) throw new Error('A Minecraft mod is larger than 256 MB.');
+        const buffer = fs.readFileSync(source);
+        const metadata = parseMinecraftModMetadata(buffer, path.basename(source));
+        const id = makeId('mod');
+        const dest = path.join(this.dataDir, 'library', profileId, id);
+        fs.mkdirSync(dest, { recursive: true });
+        const fileName = path.basename(source);
+        fs.writeFileSync(path.join(dest, fileName), buffer);
+        const mod = {
+          id,
+          profileId,
+          name: clampText(metadata.name, 80) || 'Imported mod',
+          author: clampText(metadata.author, 60),
+          version: clampText(metadata.version, 24),
+          category: 'Minecraft',
+          description: clampText(metadata.description, 500),
+          enabled: false,
+          sizeBytes: stat.size,
+          fileCount: 1,
+          fileName,
+          installedAt: now,
+          source: 'local',
+        };
+        this.store.state.mods.push(mod);
+        added.push(mod);
+      }
+    } catch (error) {
+      for (const mod of added) {
+        this.store.state.mods = this.store.state.mods.filter((item) => item.id !== mod.id);
+        fs.rmSync(path.join(this.dataDir, 'library', profileId, mod.id), { recursive: true, force: true });
+      }
+      throw error;
+    }
+    this.store.log(
+      'mod',
+      added.length === 1 ? 'Mod imported' : 'Mods imported',
+      `${added.length} added to ${profile.name} from local files · unarmed`,
+    );
+    this.store.save();
+    this.emitChanged();
+    return { added };
+  }
+
   redeployIfPreviouslyManaged(profile, hadDeployment) {
     if (!hadDeployment) return false;
     try {
@@ -270,11 +344,25 @@ export class RunnerService extends EventEmitter {
     const mod = this.mod(modId);
     const profile = this.profile(mod.profileId);
     this.ensureNotRunning(profile.id);
-    const hadDeployment = Boolean(readDeployment(this.dataDir, profile.id));
+    const hadDeployment = isMinecraftProfile(profile)
+      ? readMinecraftDeployment(this.dataDir, profile.id).length > 0
+      : Boolean(readDeployment(this.dataDir, profile.id));
     mod.enabled = Boolean(enabled);
     this.store.log('mod', mod.enabled ? 'Mod armed' : 'Mod disarmed', `${mod.name} · ${profile.name}`);
     this.store.save();
-    if (hadDeployment) this.redeployIfPreviouslyManaged(profile, hadDeployment);
+    if (isMinecraftProfile(profile)) {
+      if (hadDeployment) {
+        try {
+          stageMinecraftMods({
+            dataDir: this.dataDir,
+            profile,
+            mods: this.store.state.mods.filter((item) => item.profileId === profile.id),
+          });
+        } catch (error) {
+          this.store.log('mod', 'Staging needs attention', error.message);
+        }
+      }
+    } else if (hadDeployment) this.redeployIfPreviouslyManaged(profile, hadDeployment);
     this.emitChanged();
     return mod;
   }
@@ -283,80 +371,40 @@ export class RunnerService extends EventEmitter {
     const mod = this.mod(modId);
     const profile = this.profile(mod.profileId);
     this.ensureNotRunning(profile.id);
-    const hadDeployment = Boolean(readDeployment(this.dataDir, profile.id));
-    if (hadDeployment) clearManagedDeployment(this.dataDir, profile);
+    const hadDeployment = isMinecraftProfile(profile)
+      ? readMinecraftDeployment(this.dataDir, profile.id).length > 0
+      : Boolean(readDeployment(this.dataDir, profile.id));
+    if (hadDeployment) {
+      if (isMinecraftProfile(profile)) clearMinecraftDeployment(this.dataDir, profile);
+      else clearManagedDeployment(this.dataDir, profile);
+    }
     this.store.state.mods = this.store.state.mods.filter((item) => item.id !== modId);
     fs.rmSync(path.join(this.dataDir, 'library', profile.id, mod.id), { recursive: true, force: true });
     this.store.log('mod', 'Mod removed', `${mod.name} · ${profile.name}`);
     this.store.save();
-    if (hadDeployment) this.redeployIfPreviouslyManaged(profile, hadDeployment);
+    if (hadDeployment) {
+      if (isMinecraftProfile(profile)) {
+        try {
+          stageMinecraftMods({
+            dataDir: this.dataDir,
+            profile,
+            mods: this.store.state.mods.filter((item) => item.profileId === profile.id),
+          });
+        } catch (error) {
+          this.store.log('mod', 'Staging needs attention', error.message);
+        }
+      } else this.redeployIfPreviouslyManaged(profile, hadDeployment);
+    }
     this.emitChanged();
   }
 
   // -------------------------------------------------------------------- launching
 
-  async launchProfile(profileId) {
-    const profile = this.profile(profileId);
-    if (this.running.has(profileId)) throw new Error(`${profile.name} is already running.`);
-    if (!exists(profile.exePath)) {
-      throw new Error('The game executable could not be found. Edit the profile and update its game path.');
-    }
-    if (!exists(profile.loaderPath)) {
-      throw new Error('The launcher could not be found. Edit the profile and update its launcher path.');
-    }
-
-    let configNote = null;
-    if (profile.loaderType === '3dmigoto') {
-      const iniPath = path.join(path.dirname(profile.loaderPath), 'd3dx.ini');
-      if (!exists(iniPath)) {
-        throw new Error('d3dx.ini was not found next to the 3DMigoto loader. Check the loader installation.');
-      }
-      if (this.store.state.settings.autoConfigureD3dx) {
-        const result = patchD3dxIni(iniPath, { exePath: profile.exePath });
-        if (result.changed) configNote = 'd3dx.ini pointed at this game';
-      }
-    }
-
-    const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profileId);
-    let staged;
-    try {
-      staged = stageMods({ dataDir: this.dataDir, profile, mods: profileMods });
-    } catch (error) {
-      throw new Error(`Could not stage mods: ${error.message}`);
-    }
-    const armed = profileMods.filter((mod) => mod.enabled);
-
-    let child;
-    try {
-      child = spawn(profile.loaderPath, splitArgs(profile.loaderArgs), {
-        cwd: path.dirname(profile.loaderPath),
-        windowsHide: true,
-        stdio: 'ignore',
-        shell: false,
-        detached: false,
-      });
-      await new Promise((resolve, reject) => {
-        child.once('spawn', resolve);
-        child.once('error', reject);
-      });
-    } catch (error) {
-      this.store.log('launch', 'Launch failed', `${profile.name} · ${error.message}`);
-      this.store.save();
-      this.emitChanged();
-      throw new Error(`Could not start ${path.basename(profile.loaderPath)}: ${error.message}`);
-    }
-
-    const startedAt = Date.now();
-    const run = { child, startedAt };
-    this.running.set(profileId, run);
+  attachRunningSession(profile, child, startedAt, detail) {
+    const profileId = profile.id;
+    this.running.set(profileId, { child, startedAt });
     profile.lastPlayedAt = new Date().toISOString();
-    this.store.log(
-      'launch',
-      'Launch requested',
-      `${profile.name} · ${armed.length} mod${armed.length === 1 ? '' : 's'} armed · ${
-        staged.mode === 'copy' ? 'copied' : 'linked'
-      }${configNote ? ` · ${configNote}` : ''}`,
-    );
+    this.store.log('launch', 'Launch requested', detail);
     this.store.save();
     this.emitChanged();
 
@@ -381,8 +429,116 @@ export class RunnerService extends EventEmitter {
     };
     child.once('exit', (code, signal) => finish(code, signal));
     child.once('error', (error) => finish(null, null, error));
+    return { profileId, pid: child.pid };
+  }
 
-    return { profileId, pid: child.pid, staged: staged.staged, mode: staged.mode };
+  async spawnTracked(profile, command, args, cwd, detail) {
+    let child;
+    try {
+      child = spawn(command, args, {
+        cwd,
+        windowsHide: true,
+        stdio: 'ignore',
+        shell: false,
+        detached: false,
+      });
+      await new Promise((resolve, reject) => {
+        child.once('spawn', resolve);
+        child.once('error', reject);
+      });
+    } catch (error) {
+      this.store.log('launch', 'Launch failed', `${profile.name} · ${error.message}`);
+      this.store.save();
+      this.emitChanged();
+      throw new Error(`Could not start ${path.basename(command)}: ${error.message}`);
+    }
+    return this.attachRunningSession(profile, child, Date.now(), detail);
+  }
+
+  async launchMinecraftProfile(profile, options = {}) {
+    if (!options.minecraftSession) {
+      throw new Error('Sign in with a Microsoft account that owns Minecraft: Java Edition first.');
+    }
+    const clean = Boolean(options.clean);
+    const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
+    let staged = { staged: 0, mode: 'none' };
+    if (clean) {
+      clearMinecraftDeployment(this.dataDir, profile);
+    } else {
+      try {
+        staged = stageMinecraftMods({ dataDir: this.dataDir, profile, mods: profileMods });
+      } catch (error) {
+        throw new Error(`Could not stage mods: ${error.message}`);
+      }
+    }
+    const launch = buildMinecraftLaunch({
+      profile,
+      dataDir: this.dataDir,
+      clean,
+      session: options.minecraftSession,
+      appVersion: this.version,
+      mods: profileMods,
+    });
+    const detail = clean
+      ? `${profile.name} · ${launch.versionId} · clean launch · no MODs`
+      : `${profile.name} · ${launch.versionId} · ${staged.staged} mod${staged.staged === 1 ? '' : 's'} armed · copied`;
+    const result = await this.spawnTracked(profile, launch.command, launch.args, launch.cwd, detail);
+    return { ...result, staged: clean ? 0 : staged.staged, mode: clean ? 'vanilla' : 'minecraft' };
+  }
+
+  async launchProfile(profileId, options = {}) {
+    const profile = this.profile(profileId);
+    if (this.running.has(profileId)) throw new Error(`${profile.name} is already running.`);
+    if (isMinecraftProfile(profile)) return this.launchMinecraftProfile(profile, options);
+    if (!exists(profile.exePath)) {
+      throw new Error('The game executable could not be found. Edit the profile and update its game path.');
+    }
+
+    if (options.clean) {
+      try {
+        clearManagedDeployment(this.dataDir, profile);
+      } catch {
+        /* clean launch still runs the game executable directly */
+      }
+      const result = await this.spawnTracked(
+        profile,
+        profile.exePath,
+        [],
+        path.dirname(profile.exePath),
+        `${profile.name} · clean launch · no MODs`,
+      );
+      return { ...result, staged: 0, mode: 'vanilla' };
+    }
+
+    if (!exists(profile.loaderPath)) {
+      throw new Error('The launcher could not be found. Edit the profile and update its launcher path.');
+    }
+
+    let configNote = null;
+    if (profile.loaderType === '3dmigoto') {
+      const iniPath = path.join(path.dirname(profile.loaderPath), 'd3dx.ini');
+      if (!exists(iniPath)) {
+        throw new Error('d3dx.ini was not found next to the 3DMigoto loader. Check the loader installation.');
+      }
+      if (this.store.state.settings.autoConfigureD3dx) {
+        const result = patchD3dxIni(iniPath, { exePath: profile.exePath });
+        if (result.changed) configNote = 'd3dx.ini pointed at this game';
+      }
+    }
+
+    const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profileId);
+    let staged;
+    try {
+      staged = stageMods({ dataDir: this.dataDir, profile, mods: profileMods });
+    } catch (error) {
+      throw new Error(`Could not stage mods: ${error.message}`);
+    }
+    const armed = profileMods.filter((mod) => mod.enabled);
+    const detail = `${profile.name} · ${armed.length} mod${armed.length === 1 ? '' : 's'} armed · ${
+      staged.mode === 'copy' ? 'copied' : 'linked'
+    }${configNote ? ` · ${configNote}` : ''}`;
+    const result = await this.spawnTracked(profile, profile.loaderPath, splitArgs(profile.loaderArgs), path.dirname(profile.loaderPath), detail);
+    return { ...result, staged: staged.staged, mode: staged.mode };
   }
 
   // -------------------------------------------------------------------- settings

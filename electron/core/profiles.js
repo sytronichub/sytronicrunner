@@ -3,6 +3,7 @@ import path from 'node:path';
 import { clampText, makeId, normalizeHex } from './util.js';
 import { GAME_ACCENTS, presetById } from './presets.js';
 import { findD3dxLoader } from './deploy.js';
+import { listMinecraftVersions } from './minecraft.js';
 
 const GAME_ARTS = new Set(['sample', 'jade', 'indigo', 'ember', 'tide', 'graphite']);
 
@@ -29,6 +30,20 @@ function requireExecutable(value, label) {
   return resolved;
 }
 
+function requireDirectory(value, label) {
+  const raw = String(value || '').trim();
+  const resolved = path.resolve(raw);
+  if (!raw || !path.isAbsolute(raw)) throw new Error(`${label} must be a full path.`);
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new Error(`${label} was not found at that path.`);
+  }
+  if (!stat.isDirectory()) throw new Error(`${label} must be a folder.`);
+  return resolved;
+}
+
 /**
  * Turn the form payload into a complete, validated profile record.
  * The caller owns ID/time fields and persistence.
@@ -36,6 +51,45 @@ function requireExecutable(value, label) {
 export function buildProfileRecord(input, existing = null) {
   const name = clampText(input.name, 60);
   if (!name) throw new Error('Give this game profile a name.');
+
+  const preset = presetById(input.presetId || existing?.presetId || 'custom');
+  const isSample = input.presetId === 'sample' || existing?.presetId === 'sample';
+  if (!isSample && preset?.id === 'minecraft') {
+    const minecraftDir = requireDirectory(input.minecraftDir ?? existing?.minecraftDir, 'Minecraft game folder');
+    const minecraftVersion = clampText(input.minecraftVersion ?? existing?.minecraftVersion, 80);
+    if (!minecraftVersion) throw new Error('Select a Minecraft version or mod base.');
+    const installed = listMinecraftVersions(minecraftDir);
+    if (!installed.some((version) => version.id === minecraftVersion)) {
+      throw new Error('That Minecraft version is not installed in the selected game folder.');
+    }
+    let javaPath = '';
+    const rawJava = String(input.javaPath ?? existing?.javaPath ?? '').trim();
+    if (rawJava) javaPath = requireExecutable(rawJava, 'Java executable');
+    let accent = normalizeHex(input.accent, existing?.accent || preset.accent || GAME_ACCENTS[0]);
+    let art = input.art || existing?.art || preset.art || 'jade';
+    if (!GAME_ARTS.has(art)) art = 'jade';
+    return {
+      id: existing?.id || makeId('game'),
+      name,
+      presetId: 'minecraft',
+      loaderFamily: 'MINECRAFT',
+      exePath: '',
+      gameDir: minecraftDir,
+      loaderType: 'minecraft',
+      loaderPath: '',
+      loaderArgs: '',
+      modsDir: path.join(minecraftDir, 'mods'),
+      minecraftDir,
+      minecraftVersion,
+      javaPath,
+      accent,
+      art,
+      edition: null,
+      isSample: false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      lastPlayedAt: existing?.lastPlayedAt || null,
+    };
+  }
 
   const exePath = requireExecutable(input.exePath, 'Game executable');
   const gameDir = path.dirname(exePath);
@@ -66,8 +120,6 @@ export function buildProfileRecord(input, existing = null) {
     if (/[\r\n\0]/.test(loaderArgs)) throw new Error('Launch arguments contain unsupported characters.');
   }
 
-  const preset = presetById(input.presetId || existing?.presetId || 'custom');
-  const isSample = input.presetId === 'sample' || existing?.presetId === 'sample';
   const presetId = isSample ? 'sample' : preset?.id || 'custom';
   let accent = normalizeHex(input.accent, preset?.accent || existing?.accent || GAME_ACCENTS[0]);
   if (!input.accent && !existing?.accent && !preset) {

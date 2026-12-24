@@ -1,6 +1,6 @@
-export type LoaderType = '3dmigoto' | 'custom';
+export type LoaderType = '3dmigoto' | 'custom' | 'minecraft';
 export type GameEdition = 'cn' | 'global' | 'unspecified';
-export type Page = 'overview' | 'library' | 'activity' | 'settings';
+export type Page = 'overview' | 'library' | 'activity' | 'settings' | 'minecraftProfile';
 
 export interface GameProfile {
   id: string;
@@ -16,6 +16,9 @@ export interface GameProfile {
   accent: string;
   art: string;
   edition?: GameEdition | null;
+  minecraftDir?: string;
+  minecraftVersion?: string;
+  javaPath?: string;
   iconDataUrl?: string | null;
   imageDataUrl?: string | null;
   isSample?: boolean;
@@ -36,6 +39,7 @@ export interface Mod {
   fileCount: number;
   installedAt: string;
   source: 'sample' | 'local';
+  fileName?: string;
 }
 
 export interface ActivityEntry {
@@ -106,7 +110,38 @@ export interface RuntimeState {
   version: string;
   platform: string;
   systemLanguage: 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
+  minecraftAccount: MinecraftAccount | null;
 }
+
+export interface MinecraftAccount {
+  id: string;
+  name: string;
+}
+
+export interface MinecraftVersionInfo {
+  id: string;
+  type: string;
+  loader: 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge';
+  inheritsFrom: string | null;
+  releaseTime: string | null;
+}
+
+export interface MinecraftLoginPrompt {
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface MinecraftProfileInfo {
+  id: string;
+  name: string;
+  skin: { state: string; url: string; dataUrl: string | null } | null;
+}
+
+export type MinecraftLoginPoll =
+  | { status: 'pending' | 'slow_down' | 'expired' | 'declined' }
+  | { status: 'success'; account: MinecraftAccount };
 
 export interface Bootstrap {
   workspace: Workspace;
@@ -137,7 +172,10 @@ export interface SytronicBridge {
   toggleMod(modId: string, enabled: boolean): Promise<Mod>;
   removeMod(modId: string): Promise<void>;
 
-  launchProfile(profileId: string): Promise<{ profileId: string; pid: number; staged: number; mode: string }>;
+  launchProfile(
+    profileId: string,
+    options?: { clean?: boolean },
+  ): Promise<{ profileId: string; pid: number; staged: number; mode: string }>;
 
   updateSettings(patch: Partial<Workspace['settings']>): Promise<void>;
   openDataFolder(): Promise<boolean>;
@@ -148,6 +186,14 @@ export interface SytronicBridge {
   resumeUpdate(): Promise<{ paused: boolean }>;
   cancelUpdate(): Promise<{ cancelling: boolean }>;
   onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
+
+  scanMinecraftVersions(gameDir: string): Promise<MinecraftVersionInfo[]>;
+  importMinecraftMods(profileId: string): Promise<ImportResult>;
+  startMinecraftLogin(): Promise<MinecraftLoginPrompt>;
+  pollMinecraftLogin(): Promise<MinecraftLoginPoll>;
+  openMinecraftLogin(): Promise<boolean>;
+  logoutMinecraft(): Promise<boolean>;
+  getMinecraftProfile(): Promise<MinecraftProfileInfo>;
 }
 
 declare global {

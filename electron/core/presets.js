@@ -43,6 +43,15 @@ export const PRESETS = [
     art: 'tide',
     note: 'Pair with WWMI through the 3DMigoto loader or an XXMI launcher.',
   },
+  {
+    id: 'minecraft',
+    name: 'Minecraft',
+    loaderFamily: 'MINECRAFT',
+    exeNames: [],
+    accent: '#5B8C5A',
+    art: 'jade',
+    note: 'Minecraft: Java Edition. Choose a .minecraft folder and an installed version or mod loader.',
+  },
 ];
 
 export const ACCENTS = [
