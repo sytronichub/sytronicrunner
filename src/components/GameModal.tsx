@@ -26,6 +26,8 @@ interface GameFormState {
   modsDir: string;
   minecraftDir: string;
   minecraftVersion: string;
+  minecraftIsolation: boolean;
+  minecraftMemoryMB: number;
   javaPath: string;
   accent: string;
   art: string;
@@ -45,6 +47,8 @@ function initialForm(profile: GameProfile | null): GameFormState {
       modsDir: '',
       minecraftDir: '',
       minecraftVersion: '',
+      minecraftIsolation: true,
+      minecraftMemoryMB: 2048,
       javaPath: '',
       accent: '#6D747A',
       art: 'graphite',
@@ -62,6 +66,8 @@ function initialForm(profile: GameProfile | null): GameFormState {
     modsDir: profile.loaderType === 'custom' ? profile.modsDir : '',
     minecraftDir: profile.minecraftDir || '',
     minecraftVersion: profile.minecraftVersion || '',
+    minecraftIsolation: Boolean(profile.minecraftIsolation),
+    minecraftMemoryMB: Number(profile.minecraftMemoryMB) || 2048,
     javaPath: profile.javaPath || '',
     accent: profile.accent,
     art: profile.art,
@@ -336,6 +342,8 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         presetId: 'minecraft',
         minecraftDir: form.minecraftDir,
         minecraftVersion: form.minecraftVersion,
+        minecraftIsolation: form.minecraftIsolation,
+        minecraftMemoryMB: form.minecraftMemoryMB,
         javaPath: form.javaPath,
         accent: form.accent,
         art: form.art,
@@ -766,6 +774,35 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                 </div>
               </div>
             )}
+
+            <div className="form-grid-2">
+              <div className="form-field">
+                <label className="field-label" htmlFor="mc-memory">{t('minecraft.memory')}</label>
+                <input
+                  id="mc-memory"
+                  className="text-input"
+                  type="number"
+                  min={512}
+                  max={32768}
+                  step={256}
+                  value={form.minecraftMemoryMB}
+                  onChange={(event) => update('minecraftMemoryMB', Math.min(32768, Math.max(512, Number(event.target.value) || 2048)))}
+                />
+                <p className="field-help">{t('minecraft.memoryHelp')}</p>
+              </div>
+              <div className="form-field">
+                <label className="checkbox-row" htmlFor="mc-isolation">
+                  <input
+                    id="mc-isolation"
+                    type="checkbox"
+                    checked={form.minecraftIsolation}
+                    onChange={(event) => update('minecraftIsolation', event.target.checked)}
+                  />
+                  <span>{t('minecraft.isolation')}</span>
+                </label>
+                <p className="field-help">{t('minecraft.isolationHelp')}</p>
+              </div>
+            </div>
 
             <div className="form-field">
               <label className="field-label" htmlFor="mc-java">

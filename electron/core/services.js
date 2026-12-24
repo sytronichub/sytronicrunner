@@ -21,6 +21,7 @@ import {
   parseMinecraftResourcePackMetadata,
   readMinecraftDeployment,
   stageMinecraftMods,
+  validateMinecraftMods,
 } from './minecraft.js';
 import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
 import {
@@ -32,7 +33,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.3', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.4', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -154,6 +155,7 @@ export class RunnerService extends EventEmitter {
       existing.loaderType !== next.loaderType ||
       existing.minecraftDir !== next.minecraftDir ||
       existing.minecraftVersion !== next.minecraftVersion ||
+      existing.minecraftGameDir !== next.minecraftGameDir ||
       existing.javaPath !== next.javaPath;
     if (pathsChanged) {
       if (isMinecraftProfile(existing)) clearMinecraftDeployment(this.dataDir, existing);
@@ -322,6 +324,10 @@ export class RunnerService extends EventEmitter {
           fileCount: 1,
           fileName,
           minecraftKind: contentKind,
+          modId: contentKind === 'mod' ? metadata.modId || '' : '',
+          modLoaders: contentKind === 'mod' ? metadata.loaders || [] : [],
+          requiredMods: contentKind === 'mod' ? metadata.requiredMods || [] : [],
+          mcVersion: contentKind === 'mod' ? metadata.mcVersion || '' : '',
           installedAt: now,
           source: 'local',
         };
@@ -482,6 +488,10 @@ export class RunnerService extends EventEmitter {
     }
     const clean = Boolean(options.clean);
     const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
+    if (!clean) {
+      const issues = validateMinecraftMods({ profile, mods: profileMods, dataDir: this.dataDir });
+      if (issues.length > 0) throw new Error(`Minecraft MOD check failed: ${issues.join(' ')}`);
+    }
     let staged = { staged: 0, mode: 'none' };
     if (clean) {
       clearMinecraftDeployment(this.dataDir, profile);

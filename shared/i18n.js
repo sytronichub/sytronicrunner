@@ -17,6 +17,10 @@ export const LOCALES = {
 };
 
 const en = {
+  'minecraft.memory': "Memory (MB)",
+  'minecraft.memoryHelp': "Maximum Java heap, from 512 to 32768 MB.",
+  'minecraft.isolation': "Version isolation",
+  'minecraft.isolationHelp': "Keep saves, options, config, MODs, resource packs, and shader packs in this profile’s version folder. Recommended when using several versions or mod bases.",
   'minecraft.accountPanelTitle': "Minecraft account",
   'minecraft.profileEyebrowOffline': "LOCAL / MINECRAFT ACCOUNT",
   'minecraft.downloadPhaseInstaller': "Running mod-base installer",
@@ -390,6 +394,10 @@ const en = {
 };
 
 const zhCN = {
+  'minecraft.memory': "内存（MB）",
+  'minecraft.memoryHelp': "Java 最大堆内存，范围 512–32768 MB。",
+  'minecraft.isolation': "版本隔离",
+  'minecraft.isolationHelp': "把存档、设置、配置、MOD、材质包和光影包保存在该配置对应的版本文件夹中。使用多个版本或 MOD 基底时推荐开启。",
   'minecraft.accountPanelTitle': "Minecraft 账号",
   'minecraft.profileEyebrowOffline': "本地 / MINECRAFT 账号",
   'minecraft.downloadPhaseInstaller': "正在运行 MOD 基底安装器",
@@ -763,6 +771,10 @@ const zhCN = {
 };
 
 const zhTW = {
+  'minecraft.memory': "記憶體（MB）",
+  'minecraft.memoryHelp': "Java 最大堆積記憶體，範圍 512–32768 MB。",
+  'minecraft.isolation': "版本隔離",
+  'minecraft.isolationHelp': "把存檔、設定、組態、MOD、資源包和光影包儲存在此設定對應的版本資料夾中。使用多個版本或 MOD 基底時建議開啟。",
   'minecraft.accountPanelTitle': "Minecraft 帳號",
   'minecraft.profileEyebrowOffline': "本機 / MINECRAFT 帳號",
   'minecraft.downloadPhaseInstaller': "正在執行 MOD 基底安裝器",
@@ -1136,6 +1148,10 @@ const zhTW = {
 };
 
 const ja = {
+  'minecraft.memory': "メモリ（MB）",
+  'minecraft.memoryHelp': "Java の最大ヒープサイズ（512〜32768 MB）。",
+  'minecraft.isolation': "バージョン分離",
+  'minecraft.isolationHelp': "セーブ、設定、コンフィグ、MOD、リソースパック、シェーダーをこのプロフィールのバージョンフォルダーに保存します。複数のバージョンや MOD ベースを使う場合に推奨します。",
   'minecraft.accountPanelTitle': "Minecraft アカウント",
   'minecraft.profileEyebrowOffline': "ローカル / MINECRAFT アカウント",
   'minecraft.downloadPhaseInstaller': "MOD ベースのインストーラーを実行中",
@@ -1509,6 +1525,10 @@ const ja = {
 };
 
 const ko = {
+  'minecraft.memory': "메모리(MB)",
+  'minecraft.memoryHelp': "Java 최대 힙 메모리(512~32768MB).",
+  'minecraft.isolation': "버전 격리",
+  'minecraft.isolationHelp': "세이브, 설정, 구성, MOD, 리소스 팩, 셰이더를 이 프로필의 버전 폴더에 보관합니다. 여러 버전이나 MOD 베이스를 사용할 때 권장합니다.",
   'minecraft.accountPanelTitle': "Minecraft 계정",
   'minecraft.profileEyebrowOffline': "로컬 / MINECRAFT 계정",
   'minecraft.downloadPhaseInstaller': "MOD 베이스 설치 프로그램 실행 중",

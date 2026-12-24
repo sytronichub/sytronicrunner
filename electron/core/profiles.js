@@ -62,6 +62,12 @@ export function buildProfileRecord(input, existing = null) {
     if (!installed.some((version) => version.id === minecraftVersion)) {
       throw new Error('That Minecraft version is not installed in the selected game folder.');
     }
+    const minecraftIsolation = Boolean(input.minecraftIsolation ?? existing?.minecraftIsolation ?? true);
+    const minecraftGameDir = minecraftIsolation
+      ? path.join(minecraftDir, 'versions', minecraftVersion, 'sytronic')
+      : minecraftDir;
+    const rawMemory = Number(input.minecraftMemoryMB ?? existing?.minecraftMemoryMB ?? 2048);
+    const minecraftMemoryMB = Number.isFinite(rawMemory) ? Math.min(32768, Math.max(512, Math.round(rawMemory))) : 2048;
     let javaPath = '';
     const rawJava = String(input.javaPath ?? existing?.javaPath ?? '').trim();
     if (rawJava) javaPath = requireExecutable(rawJava, 'Java executable');
@@ -74,13 +80,16 @@ export function buildProfileRecord(input, existing = null) {
       presetId: 'minecraft',
       loaderFamily: 'MINECRAFT',
       exePath: '',
-      gameDir: minecraftDir,
+      gameDir: minecraftGameDir,
       loaderType: 'minecraft',
       loaderPath: '',
       loaderArgs: '',
-      modsDir: path.join(minecraftDir, 'mods'),
+      modsDir: path.join(minecraftGameDir, 'mods'),
       minecraftDir,
       minecraftVersion,
+      minecraftIsolation,
+      minecraftGameDir,
+      minecraftMemoryMB,
       javaPath,
       accent,
       art,

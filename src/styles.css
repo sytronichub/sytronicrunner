@@ -3394,6 +3394,23 @@ code {
   color: #4e6b50;
 }
 
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #303734;
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
 @media (max-width: 760px) {
   .minecraft-offline-fields {
     grid-template-columns: 1fr;

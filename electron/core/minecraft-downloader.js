@@ -45,7 +45,7 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.3', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.4', Accept: '*/*' },
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
       });

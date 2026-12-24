@@ -19,6 +19,9 @@ export interface GameProfile {
   minecraftDir?: string;
   minecraftVersion?: string;
   javaPath?: string;
+  minecraftIsolation?: boolean;
+  minecraftGameDir?: string;
+  minecraftMemoryMB?: number;
   iconDataUrl?: string | null;
   imageDataUrl?: string | null;
   isSample?: boolean;
@@ -41,6 +44,10 @@ export interface Mod {
   source: 'sample' | 'local';
   fileName?: string;
   minecraftKind?: 'mod' | 'resourcepack' | 'shader';
+  modId?: string;
+  modLoaders?: string[];
+  requiredMods?: string[];
+  mcVersion?: string;
 }
 
 export interface ActivityEntry {

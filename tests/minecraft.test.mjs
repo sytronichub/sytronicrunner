@@ -11,10 +11,13 @@ import {
   buildMinecraftLaunch,
   clearMinecraftDeployment,
   listMinecraftVersions,
+  minecraftGameDirectory,
+  parseJavaMajorVersion,
   parseMinecraftModMetadata,
   parseMinecraftResourcePackMetadata,
   readMinecraftDeployment,
   stageMinecraftMods,
+  validateMinecraftMods,
 } from '../electron/core/minecraft.js';
 import {
   downloadMinecraftVersion,
@@ -208,6 +211,9 @@ test('Minecraft JAR metadata and staged mods are isolated from the user mods fol
     version: '1.2.3',
     description: 'Test mod',
     modId: 'example',
+    loaders: ['fabric'],
+    requiredMods: [],
+    mcVersion: '',
   });
   assert.equal(parseMinecraftModMetadata(Buffer.from('not a zip'), 'NoMeta-2.0.jar').name, 'NoMeta-2.0');
   assert.equal(parseMinecraftModMetadata(Buffer.from('not a zip'), 'NoMeta-2.0.jar').author, '');
@@ -664,4 +670,129 @@ test('legacy versions receive auth_session and game_assets, use virtual assets, 
   assert.equal(old.args[oldMain + 1], 'Player');
   assert.equal(old.args[oldMain + 2], 'token:access-token:player-uuid');
   assert.equal(old.args[old.args.indexOf('--assetsDir') + 1], path.join(gameDir, 'resources'));
+});
+
+test('Java version matching parses common version output formats', () => {
+  assert.equal(parseJavaMajorVersion('openjdk version "21.0.2" 2024-01-16\nOpenJDK Runtime Environment'), 21);
+  assert.equal(parseJavaMajorVersion('java version "1.8.0_401"\nJava(TM) SE Runtime Environment'), 8);
+  assert.equal(parseJavaMajorVersion('openjdk version "17.0.10" 2024-01-16'), 17);
+  assert.equal(parseJavaMajorVersion('not a java version'), null);
+});
+
+test('Minecraft version isolation uses a per-profile game directory while sharing install assets', (t) => {
+  const gameDir = tempDir(t);
+  const { loaderId, java } = writeMinecraftFixture(gameDir);
+  const dataDir = path.join(tempDir(t), 'data');
+  const profile = {
+    id: 'isolated-profile',
+    presetId: 'minecraft',
+    minecraftDir: gameDir,
+    minecraftVersion: loaderId,
+    minecraftIsolation: true,
+    minecraftGameDir: path.join(gameDir, 'versions', loaderId, 'sytronic'),
+    minecraftMemoryMB: 3072,
+    javaPath: java,
+  };
+  assert.equal(minecraftGameDirectory(profile), profile.minecraftGameDir);
+  const launched = buildMinecraftLaunch({
+    profile,
+    dataDir,
+    session: { id: 'player-uuid', name: 'Player', accessToken: 'token', xuid: '' },
+    appVersion: '0.6.4',
+  });
+  assert.equal(launched.cwd, profile.minecraftGameDir);
+  assert.equal(launched.args[launched.args.indexOf('--gameDir') + 1], profile.minecraftGameDir);
+  assert.equal(launched.args[launched.args.indexOf('--assetsDir') + 1], path.join(gameDir, 'assets'));
+  assert.ok(launched.args.includes('-Xmx3072M'));
+  assert.ok(launched.args[launched.args.indexOf('-cp') + 1].includes(path.join(gameDir, 'libraries')));
+  assert.ok(fs.existsSync(profile.minecraftGameDir));
+
+  const libraryDir = path.join(dataDir, 'library', profile.id, 'mod-iso');
+  fs.mkdirSync(libraryDir, { recursive: true });
+  fs.writeFileSync(path.join(libraryDir, 'Iso.jar'), 'mod');
+  const result = stageMinecraftMods({
+    dataDir,
+    profile,
+    mods: [{ id: 'mod-iso', enabled: true, name: 'Iso', fileName: 'Iso.jar' }],
+  });
+  assert.equal(result.staged, 1);
+  assert.equal(fs.existsSync(path.join(profile.minecraftGameDir, 'mods', 'syt_mod-iso__Iso.jar')), true);
+  assert.equal(fs.existsSync(path.join(gameDir, 'mods')), false, 'isolated profile does not write to shared mods');
+  clearMinecraftDeployment(dataDir, profile);
+});
+
+test('MOD metadata and validation catch wrong loader families and missing required MODs', (t) => {
+  const gameDir = tempDir(t);
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', 'fabric-loader-0.16.0-1.20.1'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  fs.writeFileSync(
+    path.join(gameDir, 'versions', 'fabric-loader-0.16.0-1.20.1', 'fabric-loader-0.16.0-1.20.1.json'),
+    JSON.stringify({ id: 'fabric-loader-0.16.0-1.20.1', inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }),
+  );
+  const fabricProfile = { id: 'mc', minecraftDir: gameDir, minecraftVersion: 'fabric-loader-0.16.0-1.20.1' };
+  const modA = { id: 'a', name: 'Mod A', enabled: true, modId: 'a', modLoaders: ['fabric'], requiredMods: ['b'] };
+  assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [modA] }), ['Mod A needs a missing required MOD: b.']);
+  const modB = { id: 'b', name: 'Mod B', enabled: true, modId: 'b', modLoaders: ['fabric'], requiredMods: [] };
+  assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [modA, modB] }), []);
+  const forgeMod = { id: 'c', name: 'Forge Mod', enabled: true, modId: 'c', modLoaders: ['forge'], requiredMods: [] };
+  assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [modA, modB, forgeMod] }), [
+    'Forge Mod is for forge and cannot load on fabric.',
+  ]);
+  const vanillaProfile = { ...fabricProfile, minecraftVersion: '1.20.1' };
+  assert.match(validateMinecraftMods({ profile: vanillaProfile, mods: [modA] })[0], /selected Minecraft version is vanilla/);
+
+  const dependencyJar = Buffer.from(
+    zipSync({
+      'fabric.mod.json': strToU8(
+        JSON.stringify({
+          id: 'dep-a',
+          name: 'Dependency A',
+          version: '1.0.0',
+          depends: { minecraft: '>=1.20 <1.21', fabricloader: '>=0.16', 'required-lib': '>=2.0' },
+        }),
+      ),
+    }),
+  );
+  const dependencyMeta = parseMinecraftModMetadata(dependencyJar, 'dep-a.jar');
+  assert.deepEqual(dependencyMeta.loaders, ['fabric']);
+  assert.deepEqual(dependencyMeta.requiredMods, ['required-lib']);
+  assert.equal(dependencyMeta.mcVersion, '>=1.20 <1.21');
+
+  const forgeToml = [
+    'modLoader="javafml"',
+    'loaderVersion="[47,)"',
+    'license="MIT"',
+    '[[mods]]',
+    'modId="demo-forge"',
+    'version="1.0.0"',
+    'displayName="Demo Forge"',
+    'authors="Dev"',
+    'description="Forge fixture"',
+    '[[dependencies.demo-forge]]',
+    'modId="minecraft"',
+    'mandatory=true',
+    'versionRange="[1.20.1,1.21)"',
+    'ordering="NONE"',
+    'side="BOTH"',
+    '[[dependencies.demo-forge]]',
+    'modId="othermod"',
+    'mandatory=true',
+    'versionRange="*"',
+    'ordering="NONE"',
+    'side="BOTH"',
+    '[[dependencies.demo-forge]]',
+    'modId="optionalmod"',
+    'mandatory=false',
+    'versionRange="*"',
+    'ordering="NONE"',
+    'side="BOTH"',
+  ].join('\n');
+  const forgeJar = Buffer.from(zipSync({ 'META-INF/mods.toml': strToU8(forgeToml) }));
+  const forgeMeta = parseMinecraftModMetadata(forgeJar, 'demo-forge.jar');
+  assert.equal(forgeMeta.name, 'Demo Forge');
+  assert.equal(forgeMeta.modId, 'demo-forge');
+  assert.deepEqual(forgeMeta.loaders, ['forge', 'neoforge']);
+  assert.deepEqual(forgeMeta.requiredMods, ['othermod']);
+  assert.equal(forgeMeta.mcVersion, '[1.20.1,1.21)');
 });

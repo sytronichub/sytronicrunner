@@ -1,12 +1,23 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { unzipSync } from 'fflate';
 
 export const MINECRAFT_PRESET_ID = 'minecraft';
 
 export function isMinecraftProfile(profile) {
   return profile?.presetId === MINECRAFT_PRESET_ID;
+}
+
+/** The install root (versions/libraries/assets) and the per-profile game directory can differ. */
+export function minecraftGameDirectory(profile) {
+  if (profile?.minecraftGameDir) return path.resolve(String(profile.minecraftGameDir));
+  const root = String(profile?.minecraftDir || '');
+  if (profile?.minecraftIsolation && profile?.minecraftVersion) {
+    return path.join(root, 'versions', String(profile.minecraftVersion), 'sytronic');
+  }
+  return root;
 }
 
 function detectLoader(id, data) {
@@ -192,7 +203,31 @@ function expandArguments(list, context, replacements) {
   return result;
 }
 
-export function findJavaExecutable(profile, gameDir, env = process.env) {
+const javaVersionCache = new Map();
+
+export function parseJavaMajorVersion(output) {
+  const text = String(output || '');
+  const quoted = /version\s+"([^"]+)"/i.exec(text)?.[1] || '';
+  const legacy = /^1\.(\d+)/.exec(quoted);
+  if (legacy) return Number(legacy[1]);
+  const modern = /^(\d+)/.exec(quoted);
+  return modern ? Number(modern[1]) : null;
+}
+
+function javaMajorVersion(executable) {
+  if (javaVersionCache.has(executable)) return javaVersionCache.get(executable);
+  let major = null;
+  try {
+    const result = spawnSync(executable, ['-version'], { encoding: 'utf8', timeout: 6000, windowsHide: true });
+    major = parseJavaMajorVersion(`${result.stderr || ''}\n${result.stdout || ''}`);
+  } catch {
+    major = null;
+  }
+  javaVersionCache.set(executable, major);
+  return major;
+}
+
+function collectJavaCandidates(profile, gameDir, env) {
   const candidates = [];
   if (profile.javaPath) candidates.push(profile.javaPath);
   if (env.JAVA_HOME) {
@@ -202,9 +237,8 @@ export function findJavaExecutable(profile, gameDir, env = process.env) {
     if (!dir) continue;
     candidates.push(path.join(dir, 'javaw.exe'), path.join(dir, 'java.exe'), path.join(dir, 'java'));
   }
-  const runtimeRoots = [path.join(gameDir, 'runtime')];
-  const scanRuntime = (root, depth = 0) => {
-    if (depth > 4) return;
+  const scanRuntime = (root, depth = 0, maxDepth = 4) => {
+    if (depth > maxDepth) return;
     let entries;
     try {
       entries = fs.readdirSync(root, { withFileTypes: true });
@@ -213,16 +247,47 @@ export function findJavaExecutable(profile, gameDir, env = process.env) {
     }
     for (const entry of entries) {
       const full = path.join(root, entry.name);
-      if (entry.isDirectory()) scanRuntime(full, depth + 1);
+      if (entry.isDirectory()) scanRuntime(full, depth + 1, maxDepth);
       else if (/^(javaw?|java)\.exe$|^java$/i.test(entry.name)) candidates.push(full);
     }
   };
-  for (const root of runtimeRoots) scanRuntime(root);
-  const found = candidates.find((candidate) => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
-  if (!found) {
+  scanRuntime(path.join(gameDir, 'runtime'));
+  const commonRoots = [
+    env.ProgramFiles && path.join(env.ProgramFiles, 'Java'),
+    env.ProgramFiles && path.join(env.ProgramFiles, 'Eclipse Adoptium'),
+    env.ProgramFiles && path.join(env.ProgramFiles, 'Temurin'),
+    env.ProgramFiles && path.join(env.ProgramFiles, 'Microsoft'),
+    env.ProgramFiles && path.join(env.ProgramFiles, 'Zulu'),
+    env.ProgramFiles && path.join(env.ProgramFiles, 'BellSoft'),
+    env.ProgramFiles && path.join(env.ProgramFiles, 'Amazon Corretto'),
+    env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Java'),
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'Eclipse Adoptium'),
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'Microsoft'),
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'Zulu'),
+  ].filter(Boolean);
+  for (const root of commonRoots) scanRuntime(root, 0, 3);
+  return [...new Set(candidates.map((candidate) => String(candidate || '')).filter(Boolean))];
+}
+
+export function findJavaExecutable(profile, gameDir, env = process.env, requiredMajor = null) {
+  if (profile.javaPath && fs.existsSync(profile.javaPath) && fs.statSync(profile.javaPath).isFile()) {
+    return profile.javaPath;
+  }
+  const evaluated = collectJavaCandidates(profile, gameDir, env)
+    .filter((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile())
+    .map((candidate) => ({ path: candidate, major: javaMajorVersion(candidate) }));
+  if (evaluated.length === 0) {
     throw new Error('Java was not found. Set the Java executable in the Minecraft profile, or install a Java runtime.');
   }
-  return found;
+  const detected = evaluated.filter((candidate) => candidate.major);
+  if (requiredMajor && detected.length > 0) {
+    const exact = detected.find((candidate) => candidate.major === Number(requiredMajor));
+    if (exact) return exact.path;
+    const newer = detected.filter((candidate) => candidate.major > Number(requiredMajor)).sort((a, b) => a.major - b.major)[0];
+    if (newer) return newer.path;
+    return detected.sort((a, b) => b.major - a.major)[0].path;
+  }
+  return (detected[0] || evaluated[0]).path;
 }
 
 /**
@@ -231,20 +296,22 @@ export function findJavaExecutable(profile, gameDir, env = process.env) {
  * Fabric / Quilt / Forge / NeoForge version JSONs.
  */
 export function buildMinecraftLaunch({ profile, dataDir, clean = false, session, appVersion = '0.0.0', mods = [] }) {
-  const gameDir = path.resolve(String(profile.minecraftDir || ''));
-  if (!fs.existsSync(gameDir) || !fs.statSync(gameDir).isDirectory()) {
+  const installDir = path.resolve(String(profile.minecraftDir || ''));
+  if (!fs.existsSync(installDir) || !fs.statSync(installDir).isDirectory()) {
     throw new Error('The Minecraft game folder could not be found. Edit the profile and check its path.');
   }
+  const gameDir = minecraftGameDirectory({ ...profile, minecraftDir: installDir });
+  fs.mkdirSync(gameDir, { recursive: true });
   const selectedId = String(profile.minecraftVersion || '');
   if (!selectedId) throw new Error('Select a Minecraft version or mod base first.');
   if (!session?.accessToken || !session?.name || !session?.id) {
     throw new Error('Minecraft needs an online Microsoft account or a local offline username before launch.');
   }
 
-  const selectedChain = resolveChain(gameDir, selectedId);
+  const selectedChain = resolveChain(installDir, selectedId);
   const baseVersionId = selectedChain[0].id;
   const launchVersionId = clean ? baseVersionId : selectedId;
-  const chain = clean ? resolveChain(gameDir, launchVersionId) : selectedChain;
+  const chain = clean ? resolveChain(installDir, launchVersionId) : selectedChain;
   const context = platformContext();
 
   const libraries = new Map();
@@ -257,6 +324,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   let versionType = 'release';
   let clientDownload = null;
   let loggingClient = null;
+  let requiredJavaMajor = null;
 
   for (const { data } of chain) {
     for (const library of data.libraries || []) {
@@ -271,10 +339,11 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
     if (data.type) versionType = data.type;
     if (data.downloads?.client) clientDownload = data.downloads.client;
     if (data.logging?.client) loggingClient = data.logging.client;
+    if (Number(data.javaVersion?.majorVersion) > 0) requiredJavaMajor = Number(data.javaVersion.majorVersion);
   }
   if (!mainClass) throw new Error('The selected Minecraft version does not define a main class.');
 
-  const librariesDir = path.join(gameDir, 'libraries');
+  const librariesDir = path.join(installDir, 'libraries');
   const classpathEntries = [];
   const nativeJars = [];
   const missing = [];
@@ -297,9 +366,9 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   let clientJar;
   if (clientDownload?.path) {
     const relative = String(clientDownload.path);
-    clientJar = path.isAbsolute(relative) ? relative : path.join(gameDir, 'versions', relative);
+    clientJar = path.isAbsolute(relative) ? relative : path.join(installDir, 'versions', relative);
   } else {
-    clientJar = path.join(gameDir, 'versions', baseVersionId, `${baseVersionId}.jar`);
+    clientJar = path.join(installDir, 'versions', baseVersionId, `${baseVersionId}.jar`);
   }
   if (!fs.existsSync(clientJar)) missing.push(path.basename(clientJar));
   if (missing.length > 0) {
@@ -308,7 +377,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
     );
   }
 
-  const assetsDir = path.join(gameDir, 'assets');
+  const assetsDir = path.join(installDir, 'assets');
   const assetIndexId = assetIndex?.id || assetsName || 'legacy';
   const assetIndexPath = path.join(assetsDir, 'indexes', `${assetIndexId}.json`);
   if (!fs.existsSync(assetIndexPath)) {
@@ -323,7 +392,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   const gameAssetsDir = assetIndexData.virtual
     ? path.join(assetsDir, 'virtual', assetIndexId)
     : assetIndexData.map_to_resources
-      ? path.join(gameDir, 'resources')
+      ? path.join(installDir, 'resources')
       : assetsDir;
 
   const nativesDir = path.join(dataDir, 'minecraft-natives', profile.id);
@@ -348,7 +417,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   }
 
   const classpath = uniqueList([...classpathEntries, clientJar]).join(path.delimiter);
-  const javaExecutable = findJavaExecutable(profile, gameDir);
+  const javaExecutable = findJavaExecutable(profile, installDir, process.env, requiredJavaMajor);
   const replacements = {
     auth_player_name: session.name,
     version_name: launchVersionId,
@@ -380,7 +449,8 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   if (!jvm.includes('-cp') && !jvm.includes('-classpath')) {
     jvm.push('-Djava.library.path=' + nativesDir, '-cp', classpath);
   }
-  if (!jvm.some((item) => /^-Xm[sx]/.test(item))) jvm.unshift('-Xmx2G');
+  const memoryMB = Math.min(32768, Math.max(512, Number(profile.minecraftMemoryMB) || 2048));
+  if (!jvm.some((item) => /^-Xm[sx]/.test(item))) jvm.unshift(`-Xmx${memoryMB}M`);
   if (loggingClient?.argument && loggingClient?.file?.id) {
     const loggingPath = path.join(assetsDir, 'log_configs', String(loggingClient.file.id));
     if (fs.existsSync(loggingPath)) {
@@ -439,7 +509,7 @@ export function readMinecraftDeployment(dataDir, profileId) {
 }
 
 export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = null) {
-  const root = profile.minecraftDir || '';
+  const root = minecraftGameDirectory(profile) || profile.minecraftDir || '';
   const groups = readMinecraftDeployment(dataDir, profile.id);
   const directories = {
     mods: modsDirOverride || path.join(root, 'mods'),
@@ -467,11 +537,12 @@ export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = nul
 
 export function stageMinecraftMods({ dataDir, profile, mods }) {
   clearMinecraftDeployment(dataDir, profile);
+  const gameDir = minecraftGameDirectory(profile);
   const groups = { mods: [], resourcepacks: [], shaderpacks: [] };
   const directories = {
-    mods: path.join(profile.minecraftDir, 'mods'),
-    resourcepacks: path.join(profile.minecraftDir, 'resourcepacks'),
-    shaderpacks: path.join(profile.minecraftDir, 'shaderpacks'),
+    mods: path.join(gameDir, 'mods'),
+    resourcepacks: path.join(gameDir, 'resourcepacks'),
+    shaderpacks: path.join(gameDir, 'shaderpacks'),
   };
   const enabled = mods.filter((mod) => mod.enabled);
   for (const mod of enabled) {
@@ -498,6 +569,9 @@ export function parseMinecraftResourcePackMetadata(buffer, fileName = '') {
     version: '',
     description: '',
     modId: '',
+    loaders: [],
+    requiredMods: [],
+    mcVersion: '',
   };
   try {
     const files = unzipSync(new Uint8Array(buffer), { filter: (file) => file.name === 'pack.mcmeta' });
@@ -538,7 +612,7 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
   try {
     files = unzipSync(new Uint8Array(buffer), {
       filter: (file) =>
-        ['fabric.mod.json', 'quilt.mod.json', 'META-INF/mods.toml', 'mcmod.info'].includes(file.name),
+        ['fabric.mod.json', 'quilt.mod.json', 'META-INF/mods.toml', 'META-INF/neoforge.mods.toml', 'mcmod.info'].includes(file.name),
     });
   } catch {
     return fallback;
@@ -548,12 +622,17 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
   if (fabricText) {
     try {
       const data = JSON.parse(fabricText);
+      const depends = data.depends && typeof data.depends === 'object' ? data.depends : {};
+      const builtins = new Set(['minecraft', 'fabricloader', 'java']);
       return {
         name: String(data.name || fallback.name).slice(0, 80),
         author: metadataAuthors(data.authors),
         version: String(data.version || '').slice(0, 40),
         description: String(data.description || '').slice(0, 500),
         modId: String(data.id || '').slice(0, 80),
+        loaders: ['fabric'],
+        requiredMods: Object.keys(depends).filter((id) => !builtins.has(id)).slice(0, 60),
+        mcVersion: typeof depends.minecraft === 'string' ? depends.minecraft.slice(0, 80) : '',
       };
     } catch {
       /* try the next descriptor */
@@ -564,31 +643,67 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
     try {
       const data = JSON.parse(quiltText)?.quilt_loader || {};
       const meta = data.metadata || {};
+      const builtins = new Set(['minecraft', 'quilt_loader', 'java']);
+      const dependEntries = [];
+      if (Array.isArray(data.depends)) {
+        for (const dependency of data.depends) {
+          if (typeof dependency === 'string') dependEntries.push({ id: dependency });
+          else if (dependency?.id) dependEntries.push(dependency);
+          else if (dependency && typeof dependency === 'object') {
+            dependEntries.push(...Object.keys(dependency).map((id) => ({ id })));
+          }
+        }
+      } else if (data.depends && typeof data.depends === 'object') {
+        dependEntries.push(...Object.keys(data.depends).map((id) => ({ id })));
+      }
       return {
         name: String(meta.name || fallback.name).slice(0, 80),
         author: metadataAuthors(meta.contributors),
         version: String(data.version || '').slice(0, 40),
         description: String(meta.description || '').slice(0, 500),
         modId: String(data.id || '').slice(0, 80),
+        loaders: ['quilt'],
+        requiredMods: dependEntries.map((dependency) => dependency.id).filter((id) => !builtins.has(id)).slice(0, 60),
+        mcVersion: String(dependEntries.find((dependency) => dependency.id === 'minecraft')?.versions || '').slice(0, 80),
       };
     } catch {
       /* try the next descriptor */
     }
   }
-  const tomlText = text('META-INF/mods.toml') || '';
+  const neoForgeText = text('META-INF/neoforge.mods.toml') || '';
+  const forgeText = text('META-INF/mods.toml') || '';
+  const tomlText = neoForgeText || forgeText;
   if (tomlText) {
+    const modsBlock = /\[\[mods\]\]([\s\S]*?)(?=\n\[\[|$)/.exec(tomlText)?.[1] || tomlText;
     const first = (key) => {
-      const match = new RegExp(`^\\s*${key}\\s*=\\s*["']([^"']+)["']`, 'm').exec(tomlText);
+      const match = new RegExp(`^\\s*${key}\\s*=\\s*["']([^"']+)["']`, 'm').exec(modsBlock);
       return match ? match[1] : '';
     };
     const authorMatch = /^\s*authors\s*=\s*["']([^"']+)["']/m.exec(tomlText);
     const name = first('displayName') || fallback.name;
+    const builtins = new Set(['forge', 'neoforge', 'minecraft', 'fml', 'javafml', 'lowcodefml']);
+    const requiredMods = [];
+    let mcVersion = '';
+    const dependencyBlock = /\[\[dependencies\.[^\]]+\]\]([\s\S]*?)(?=\n\[\[|$)/g;
+    for (const match of tomlText.matchAll(dependencyBlock)) {
+      const block = match[1];
+      const id = /^\s*modId\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || '';
+      if (!id) continue;
+      if (id === 'minecraft') {
+        mcVersion = /^\s*versionRange\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || mcVersion;
+        continue;
+      }
+      if (!builtins.has(id) && /^\s*mandatory\s*=\s*true\b/im.test(block)) requiredMods.push(id);
+    }
     return {
       name: String(name).slice(0, 80),
       author: authorMatch ? authorMatch[1].slice(0, 80) : '',
       version: String(first('version') || '').slice(0, 40),
       description: String(first('description') || '').slice(0, 500),
       modId: String(first('modId') || '').slice(0, 80),
+      loaders: neoForgeText ? ['neoforge'] : ['forge', 'neoforge'],
+      requiredMods: [...new Set(requiredMods)].slice(0, 60),
+      mcVersion: String(mcVersion).slice(0, 80),
     };
   }
   const infoText = text('mcmod.info');
@@ -603,6 +718,9 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
           version: String(data.version || '').slice(0, 40),
           description: String(data.description || '').slice(0, 500),
           modId: String(data.modid || '').slice(0, 80),
+          loaders: ['forge'],
+          requiredMods: Array.isArray(data.requiredMods) ? data.requiredMods.map(String).slice(0, 60) : [],
+          mcVersion: String(data.mcversion || '').slice(0, 80),
         };
       }
     } catch {
@@ -610,4 +728,56 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
     }
   }
   return fallback;
+}
+
+const LOADER_COMPATIBILITY = {
+  fabric: new Set(['fabric']),
+  quilt: new Set(['fabric', 'quilt']),
+  forge: new Set(['forge', 'neoforge']),
+  neoforge: new Set(['neoforge', 'forge']),
+};
+
+/**
+ * Check the obvious launch blockers that HMCL/PCL2 also warn about: a vanilla
+ * selected version with mods armed, a mod for another loader family, and
+ * missing required MOD IDs. Version-range resolving is intentionally not
+ * claimed here.
+ */
+export function validateMinecraftMods({ profile, mods, dataDir }) {
+  const enabled = (mods || []).filter((mod) => mod.enabled && (mod.minecraftKind || 'mod') === 'mod');
+  if (enabled.length === 0) return [];
+  const installDir = path.resolve(String(profile.minecraftDir || ''));
+  let loader = 'vanilla';
+  try {
+    loader = detectLoader(profile.minecraftVersion, loadVersion(installDir, profile.minecraftVersion));
+  } catch {
+    return ['The selected Minecraft version could not be read.'];
+  }
+  if (loader === 'vanilla') {
+    return ['Mods are armed, but the selected Minecraft version is vanilla. Choose a Fabric, Quilt, Forge, or NeoForge mod base or disarm the mods.'];
+  }
+  const enriched = enabled.map((mod) => {
+    if (Array.isArray(mod.modLoaders) && mod.modLoaders.length > 0) return mod;
+    try {
+      const fileName = String(mod.fileName || '');
+      if (!dataDir || !fileName) return mod;
+      const jarPath = path.join(dataDir, 'library', profile.id, mod.id, fileName);
+      const parsed = parseMinecraftModMetadata(fs.readFileSync(jarPath), fileName);
+      return { ...mod, ...parsed };
+    } catch {
+      return mod;
+    }
+  });
+  const present = new Set(enriched.map((mod) => mod.modId).filter(Boolean));
+  const errors = [];
+  for (const mod of enriched) {
+    const declared = Array.isArray(mod.modLoaders) ? mod.modLoaders : [];
+    if (declared.length > 0 && !declared.some((family) => LOADER_COMPATIBILITY[loader]?.has(family))) {
+      errors.push(`${mod.name} is for ${declared.join('/')} and cannot load on ${loader}.`);
+    }
+    for (const dependency of mod.requiredMods || []) {
+      if (!present.has(dependency)) errors.push(`${mod.name} needs a missing required MOD: ${dependency}.`);
+    }
+  }
+  return [...new Set(errors)];
 }

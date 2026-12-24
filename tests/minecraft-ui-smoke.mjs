@@ -74,6 +74,8 @@ try {
   assert.equal(await modal().locator('.game-edition-control').count(), 0);
   assert.equal(await modal().locator('#game-exe').count(), 0);
   assert.equal(await modal().locator('#mc-dir').count(), 1);
+  assert.equal(await page.locator('#mc-isolation').isChecked(), true);
+  assert.equal(await page.locator('#mc-memory').inputValue(), '2048');
   await page.locator('#game-name').fill('Block World');
   await page.locator('#mc-dir').fill(gameDir);
   await app.evaluate(({ ipcMain }) => {
@@ -112,6 +114,9 @@ try {
   assert.equal(mcProfile.presetId, 'minecraft');
   assert.equal(mcProfile.minecraftDir, gameDir);
   assert.equal(mcProfile.minecraftVersion, '1.20.1');
+  assert.equal(mcProfile.minecraftIsolation, true);
+  assert.equal(mcProfile.minecraftGameDir, path.join(gameDir, 'versions', '1.20.1', 'sytronic'));
+  assert.equal(mcProfile.minecraftMemoryMB, 2048);
   assert.equal(mcProfile.edition, null);
   assert.equal(afterCreate.presets.find((preset) => preset.id === 'minecraft').name, 'Minecraft');
   assert.match(await page.locator('.profile-row').filter({ hasText: 'Block World' }).innerText(), /MINECRAFT/);
