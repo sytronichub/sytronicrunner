@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 
 import {
   UPDATE_API_URL,
+  UPDATE_ATOM_URL,
   checkForUpdates,
   compareVersions,
   isAllowedReleaseUrl,
   normalizeVersion,
+  parseAtomRelease,
 } from '../electron/core/updates.js';
 
 function jsonResponse(status, data) {
@@ -81,6 +83,49 @@ test('the current version and older releases are up to date', async () => {
   assert.equal(older.available, false);
   assert.equal(older.latestVersion, '0.4.0');
   assert.equal(older.downloadUrl, null);
+});
+
+test('a rate-limited GitHub API falls back to the public Releases Atom feed', async () => {
+  const atom = `<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Release notes from sytronicrunner</title>
+      <entry>
+        <id>tag:github.com,2008:Repository/1510094026/v0.6.0</id>
+        <updated>2026-12-26T10:11:12Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/sytronichub/sytronicrunner/releases/tag/v0.6.0"/>
+        <title>Sytronic Runner 0.6.0</title>
+        <content type="html">&lt;p&gt;Notes&lt;/p&gt;</content>
+      </entry>
+    </feed>`;
+  const urls = [];
+  const result = await checkForUpdates({
+    currentVersion: '0.4.1',
+    fetchImpl: async (url) => {
+      urls.push(url);
+      if (url === UPDATE_API_URL) return jsonResponse(403, { message: 'API rate limit exceeded' });
+      if (url === UPDATE_ATOM_URL) {
+        return { ok: true, status: 200, text: async () => atom };
+      }
+      throw new Error('unexpected URL ' + url);
+    },
+  });
+  assert.deepEqual(urls, [UPDATE_API_URL, UPDATE_ATOM_URL]);
+  assert.equal(result.available, true);
+  assert.equal(result.latestVersion, '0.6.0');
+  assert.equal(result.tagName, 'v0.6.0');
+  assert.equal(result.releaseName, 'Sytronic Runner 0.6.0');
+  assert.equal(result.htmlUrl, 'https://github.com/sytronichub/sytronicrunner/releases/tag/v0.6.0');
+  assert.equal(result.publishedAt, '2026-12-26T10:11:12Z');
+  assert.equal(result.downloadUrl, null);
+
+  const parsed = parseAtomRelease(atom);
+  assert.equal(parsed.tag_name, 'v0.6.0');
+  assert.equal(parsed.name, 'Sytronic Runner 0.6.0');
+  assert.throws(() => parseAtomRelease('<feed></feed>'), /No releases have been published yet/);
+  assert.throws(
+    () => parseAtomRelease(atom.replaceAll('/v0.6.0', '/nightly')),
+    /valid version/i,
+  );
 });
 
 test('update check errors are readable and never return an unverified result', async () => {

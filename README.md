@@ -134,7 +134,7 @@ While a profile is running, its profile and mod controls are locked. Close the g
 ## Updates
 
 - Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.4.1` matches the `v0.4.1` release tag.
-- **Settings → Updates → Check for updates** reads the latest public release metadata from `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest` in the Electron main process and compares it numerically with the installed version.
+- **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version and publication date, plus **Open release on GitHub**. Only release URLs under `https://github.com/sytronichub/sytronicrunner/releases` are opened. The release page is the only place a download happens; the app never downloads or runs an installer itself.
 - Checking is manual. The app makes no network request for updates at startup or in the background. Pressing the button sends no profile, MOD, or machine data — just a normal GitHub API request with the app version in its User-Agent.
 - GitHub API failures (offline, rate limit, no stable release yet) are shown inline in Settings and never block the rest of the app.
@@ -225,7 +225,7 @@ scripts/
 tests/
   backend.test.mjs        12 unit/integration tests
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
-  updates.test.mjs        5 version-comparison, release-feed, error, and URL-safety tests
+  updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages
