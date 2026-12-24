@@ -472,7 +472,10 @@ function registerIpc() {
       const exePath = app.getPath('exe');
       const installDir = path.dirname(exePath);
       const exeName = path.basename(exePath);
-      workDir = path.join(app.getPath('temp'), 'sytronic-runner-update', latest.latestVersion);
+      // Keep downloads inside the app's own writable data directory. This also
+      // works for portable installs and sandboxed/low-integrity launches where
+      // the system TEMP folder may not be writable.
+      workDir = path.join(dataDir, 'update-cache', latest.latestVersion);
       fs.rmSync(workDir, { recursive: true, force: true });
       fs.mkdirSync(workDir, { recursive: true });
       const zipPath = path.join(workDir, latest.assetName || `Sytronic-Runner-${latest.latestVersion}-win-x64.zip`);

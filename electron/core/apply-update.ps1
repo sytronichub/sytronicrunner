@@ -45,7 +45,9 @@ try {
     Start-Sleep -Milliseconds 500
   }
 
-  $stage = Join-Path ([IO.Path]::GetTempPath()) ("sytronic-update-stage-" + [guid]::NewGuid().ToString('N'))
+  $stageRoot = $cfg.workDir
+  if (-not $stageRoot) { $stageRoot = Split-Path -Parent $cfg.zipPath }
+  $stage = Join-Path $stageRoot ("stage-" + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $stage -Force | Out-Null
   Write-UpdateLog "Extracting update package."
   Expand-Archive -LiteralPath $cfg.zipPath -DestinationPath $stage -Force

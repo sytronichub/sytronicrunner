@@ -128,6 +128,7 @@ export function prepareUpdateInstaller({
     JSON.stringify(
       {
         parentPid,
+        workDir,
         installDir,
         exeName,
         launchArgs,
