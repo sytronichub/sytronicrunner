@@ -34,4 +34,7 @@ contextBridge.exposeInMainWorld('sytronic', {
   checkForUpdates: () => invoke('updates:check'),
   openUpdateRelease: (url) => invoke('updates:open-release', url),
   installUpdate: (version) => invoke('updates:install', version),
+  pauseUpdate: () => invoke('updates:pause'),
+  resumeUpdate: () => invoke('updates:resume'),
+  cancelUpdate: () => invoke('updates:cancel'),
 });

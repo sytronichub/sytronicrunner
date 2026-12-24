@@ -17,6 +17,11 @@ export const LOCALES = {
 };
 
 const en = {
+  'settings.pauseUpdate': "Pause",
+  'settings.resumeUpdate': "Resume",
+  'settings.cancelUpdate': "Cancel update",
+  'settings.updatePaused': "Update {version} paused",
+  'settings.updateCancelled': "Update cancelled.",
   'settings.installUpdate': "Update to {version}",
   'settings.downloadingUpdate': "Downloading update {version}…",
   'settings.installingUpdate': "Installing update. Sytronic Runner will restart automatically.",
@@ -276,6 +281,11 @@ const en = {
 };
 
 const zhCN = {
+  'settings.pauseUpdate': "暂停",
+  'settings.resumeUpdate': "继续",
+  'settings.cancelUpdate': "取消更新",
+  'settings.updatePaused': "更新 {version} 已暂停",
+  'settings.updateCancelled': "已取消更新。",
   'settings.installUpdate': "更新到 {version}",
   'settings.downloadingUpdate': "正在下载更新 {version}…",
   'settings.installingUpdate': "正在安装更新，Sytronic Runner 将自动重启。",
@@ -535,6 +545,11 @@ const zhCN = {
 };
 
 const zhTW = {
+  'settings.pauseUpdate': "暫停",
+  'settings.resumeUpdate': "繼續",
+  'settings.cancelUpdate': "取消更新",
+  'settings.updatePaused': "更新 {version} 已暫停",
+  'settings.updateCancelled': "已取消更新。",
   'settings.installUpdate': "更新至 {version}",
   'settings.downloadingUpdate': "正在下載更新 {version}…",
   'settings.installingUpdate': "正在安裝更新，Sytronic Runner 將自動重新啟動。",
@@ -794,6 +809,11 @@ const zhTW = {
 };
 
 const ja = {
+  'settings.pauseUpdate': "一時停止",
+  'settings.resumeUpdate': "再開",
+  'settings.cancelUpdate': "アップデートをキャンセル",
+  'settings.updatePaused': "アップデート {version} を一時停止中",
+  'settings.updateCancelled': "アップデートをキャンセルしました。",
   'settings.installUpdate': "{version} に更新",
   'settings.downloadingUpdate': "アップデート {version} をダウンロード中…",
   'settings.installingUpdate': "アップデートをインストールしています。Sytronic Runner は自動的に再起動します。",
@@ -1053,6 +1073,11 @@ const ja = {
 };
 
 const ko = {
+  'settings.pauseUpdate': "일시정지",
+  'settings.resumeUpdate': "계속",
+  'settings.cancelUpdate': "업데이트 취소",
+  'settings.updatePaused': "업데이트 {version} 일시정지됨",
+  'settings.updateCancelled': "업데이트를 취소했습니다.",
   'settings.installUpdate': "{version}(으)로 업데이트",
   'settings.downloadingUpdate': "업데이트 {version} 다운로드 중…",
   'settings.installingUpdate': "업데이트를 설치하고 있습니다. Sytronic Runner가 자동으로 다시 시작됩니다.",

@@ -88,13 +88,14 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateProgress {
-  phase: 'downloading' | 'installing';
+  phase: 'downloading' | 'installing' | 'cancelled';
   received?: number;
   total?: number | null;
 }
 
 export interface UpdateInstallResult {
   installing: boolean;
+  cancelled?: boolean;
   version?: string;
   currentVersion?: string;
 }
@@ -143,6 +144,9 @@ export interface SytronicBridge {
   checkForUpdates(): Promise<UpdateCheckResult>;
   openUpdateRelease(url: string): Promise<boolean>;
   installUpdate(version: string): Promise<UpdateInstallResult>;
+  pauseUpdate(): Promise<{ paused: boolean }>;
+  resumeUpdate(): Promise<{ paused: boolean }>;
+  cancelUpdate(): Promise<{ cancelling: boolean }>;
   onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
 }
 

@@ -12,6 +12,28 @@ function Write-UpdateLog([string]$message) {
   }
 }
 
+function Start-SytronicApp([string]$AppExe, [string]$AppDir, [object[]]$AppArgs) {
+  $info = New-Object System.Diagnostics.ProcessStartInfo
+  $info.FileName = $AppExe
+  $info.WorkingDirectory = $AppDir
+  # CreateProcess directly. ShellExecute can block in non-interactive elevated
+  # helpers on some Windows setups.
+  $info.UseShellExecute = $false
+  if ($AppArgs -and @($AppArgs).Count -gt 0) {
+    $quoted = @()
+    foreach ($argument in @($AppArgs)) {
+      $text = [string]$argument
+      if ($text -match '[\s"]') {
+        $quoted += '"' + ($text -replace '"', '\"') + '"'
+      } else {
+        $quoted += $text
+      }
+    }
+    $info.Arguments = $quoted -join ' '
+  }
+  [void][System.Diagnostics.Process]::Start($info)
+}
+
 $stage = $null
 $failed = $false
 
@@ -70,11 +92,7 @@ try {
   if ($cfg.relaunch -ne $false) {
     $arguments = @()
     if ($cfg.launchArgs) { $arguments = @($cfg.launchArgs) }
-    if ($arguments.Count -gt 0) {
-      Start-Process -FilePath $exePath -ArgumentList $arguments -WorkingDirectory $cfg.installDir
-    } else {
-      Start-Process -FilePath $exePath -WorkingDirectory $cfg.installDir
-    }
+    Start-SytronicApp -AppExe $exePath -AppDir $cfg.installDir -AppArgs $arguments
     Write-UpdateLog ("Relaunched {0}" -f $exePath)
   } else {
     Write-UpdateLog "Relaunch skipped (test mode)."
@@ -87,11 +105,7 @@ try {
       $oldExe = Join-Path $cfg.installDir $cfg.exeName
       $oldArgs = @()
       if ($cfg.launchArgs) { $oldArgs = @($cfg.launchArgs) }
-      if ($oldArgs.Count -gt 0) {
-        Start-Process -FilePath $oldExe -ArgumentList $oldArgs -WorkingDirectory $cfg.installDir
-      } else {
-        Start-Process -FilePath $oldExe -WorkingDirectory $cfg.installDir
-      }
+      Start-SytronicApp -AppExe $oldExe -AppDir $cfg.installDir -AppArgs $oldArgs
       try { Write-UpdateLog "Relaunched existing installation after failure." } catch { }
     } catch { }
   }

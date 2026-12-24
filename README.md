@@ -136,6 +136,7 @@ While a profile is running, its profile and mod controls are locked. Close the g
 - Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.5.0` matches the `v0.5.0` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
+- While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
 - If a release has no verified zip asset or no `SHA-256: ...` line in its notes, the install button is hidden and only the release page link is offered. Only GitHub release pages under `https://github.com/sytronichub/sytronicrunner/releases` and zip downloads under `https://github.com/sytronichub/sytronicrunner/releases/download/` are accepted.
 - Checking and installing are manual. The app makes no network request for updates at startup or in the background. The check sends no profile, MOD, or machine data — only a normal GitHub request with the app version in its User-Agent. The update download happens only after you press the update button.
 - Update downloads and the helper log stay in `<data folder>\update-cache\<version>\` (beside the workspace). If replacing files fails (for example, the install folder is not writable), the helper writes the reason to `apply-update.log` there and tries to relaunch the existing installation.
@@ -230,7 +231,7 @@ tests/
   backend.test.mjs        12 unit/integration tests
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
-  update-installer.test.mjs  4 download-verification and PowerShell-helper tests
+  update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages

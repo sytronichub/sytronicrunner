@@ -36,12 +36,17 @@ export function isAllowedReleaseUrl(value) {
   return url.pathname === `/${UPDATE_REPO}/releases` || url.pathname.startsWith(`/${UPDATE_REPO}/releases/`);
 }
 
-export function isAllowedDownloadUrl(value) {
+export function isAllowedDownloadUrl(value, allowLocalDownload = false) {
   let url;
   try {
     url = new URL(String(value || ''));
   } catch {
     return false;
+  }
+  if (allowLocalDownload) {
+    const localProtocol = url.protocol === 'http:' || url.protocol === 'https:';
+    const localHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname);
+    if (localProtocol && localHost && !url.username && !url.password && /\.zip$/i.test(url.pathname)) return true;
   }
   if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port) return false;
   if (url.username || url.password) return false;
@@ -122,7 +127,7 @@ async function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
   }
 }
 
-function resultFromRelease(release, currentVersion) {
+function resultFromRelease(release, currentVersion, { allowLocalDownload = false } = {}) {
   const latest = normalizeVersion(release.tag_name || release.name);
   if (!latest) throw new Error('The latest GitHub release does not have a valid version.');
   const assets = Array.isArray(release.assets) ? release.assets : [];
@@ -136,7 +141,7 @@ function resultFromRelease(release, currentVersion) {
   const downloadUrl = preferredAsset?.browser_download_url
     ? String(preferredAsset.browser_download_url)
     : `https://github.com/${UPDATE_REPO}/releases/download/${encodeURIComponent(tagName)}/${derivedAssetName}`;
-  if (!isAllowedDownloadUrl(downloadUrl)) throw new Error('The release asset link is not allowed.');
+  if (!isAllowedDownloadUrl(downloadUrl, allowLocalDownload)) throw new Error('The release asset link is not allowed.');
   const sha256 = sha256FromReleaseNotes(release.body);
   const htmlUrl = String(release.html_url || UPDATE_PAGE_URL);
   if (!isAllowedReleaseUrl(htmlUrl)) throw new Error('The release feed returned an unexpected link.');
@@ -156,7 +161,7 @@ function resultFromRelease(release, currentVersion) {
   };
 }
 
-async function checkApiRelease({ currentVersion, feedUrl, fetchImpl, timeoutMs }) {
+async function checkApiRelease({ currentVersion, feedUrl, fetchImpl, timeoutMs, allowLocalDownload }) {
   const response = await fetchWithTimeout(
     fetchImpl,
     feedUrl,
@@ -179,10 +184,10 @@ async function checkApiRelease({ currentVersion, feedUrl, fetchImpl, timeoutMs }
   }
   if (!response.ok) throw new Error(releaseErrorMessage(response.status, release));
   if (!release || release.draft || release.prerelease) throw new Error('No stable GitHub release was found.');
-  return resultFromRelease(release, currentVersion);
+  return resultFromRelease(release, currentVersion, { allowLocalDownload });
 }
 
-async function checkAtomRelease({ currentVersion, feedUrl, fetchImpl, timeoutMs }) {
+async function checkAtomRelease({ currentVersion, feedUrl, fetchImpl, timeoutMs, allowLocalDownload }) {
   const response = await fetchWithTimeout(
     fetchImpl,
     feedUrl,
@@ -198,7 +203,7 @@ async function checkAtomRelease({ currentVersion, feedUrl, fetchImpl, timeoutMs 
   );
   if (!response.ok) throw new Error(releaseErrorMessage(response.status, null));
   const xml = await response.text();
-  return resultFromRelease(parseAtomRelease(xml), currentVersion);
+  return resultFromRelease(parseAtomRelease(xml), currentVersion, { allowLocalDownload });
 }
 
 /**
@@ -213,6 +218,7 @@ export async function checkForUpdates({
   fallbackFeedUrl,
   fetchImpl = globalThis.fetch,
   timeoutMs = 12_000,
+  allowLocalDownload = false,
 } = {}) {
   const current = normalizeVersion(currentVersion);
   if (!current) throw new Error('The current app version is not valid.');
@@ -222,14 +228,20 @@ export async function checkForUpdates({
 
   let primaryError;
   try {
-    return await checkApiRelease({ currentVersion: current, feedUrl, fetchImpl, timeoutMs });
+    return await checkApiRelease({ currentVersion: current, feedUrl, fetchImpl, timeoutMs, allowLocalDownload });
   } catch (error) {
     primaryError = error;
   }
   if (!fallbackUrl) throw primaryError;
 
   try {
-    return await checkAtomRelease({ currentVersion: current, feedUrl: fallbackUrl, fetchImpl, timeoutMs });
+    return await checkAtomRelease({
+      currentVersion: current,
+      feedUrl: fallbackUrl,
+      fetchImpl,
+      timeoutMs,
+      allowLocalDownload,
+    });
   } catch (fallbackError) {
     // The API error is usually the more specific one (for example a rate-limit
     // message), so keep it when both public endpoints are unavailable.

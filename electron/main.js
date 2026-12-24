@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { WorkspaceStore } from './core/store.js';
 import { RunnerService } from './core/services.js';
 import { checkForUpdates, isAllowedReleaseUrl } from './core/updates.js';
-import { downloadReleaseAsset, prepareUpdateInstaller } from './core/update-installer.js';
+import {
+  UpdateDownloadCancelledError,
+  UpdateDownloadControl,
+  downloadReleaseAsset,
+  prepareUpdateInstaller,
+} from './core/update-installer.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -336,6 +341,7 @@ function createWindow() {
 
 function registerIpc() {
   let updateInstallInProgress = false;
+  let activeUpdateControl = null;
   handle('bootstrap', () => service.snapshot());
 
   handle('dialog:pick-executable', async (options = {}) => {
@@ -435,6 +441,7 @@ function registerIpc() {
     checkForUpdates({
       currentVersion: app.getVersion(),
       feedUrl: process.env.SYTRONIC_UPDATE_FEED_URL || undefined,
+      allowLocalDownload: Boolean(process.env.SYTRONIC_UPDATE_FEED_URL),
     }),
   );
 
@@ -448,6 +455,7 @@ function registerIpc() {
     if (!app.isPackaged) throw new Error('In-app updates are only available in the packaged app.');
     if (updateInstallInProgress) throw new Error('An update is already being installed.');
     updateInstallInProgress = true;
+    let control = null;
 
     const sendProgress = (payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -460,6 +468,7 @@ function registerIpc() {
       const latest = await checkForUpdates({
         currentVersion: app.getVersion(),
         feedUrl: process.env.SYTRONIC_UPDATE_FEED_URL || undefined,
+        allowLocalDownload: Boolean(process.env.SYTRONIC_UPDATE_FEED_URL),
       });
       if (!latest.available) return { installing: false, currentVersion: app.getVersion() };
       if (requestedVersion && String(requestedVersion) !== latest.latestVersion) {
@@ -479,20 +488,44 @@ function registerIpc() {
       fs.rmSync(workDir, { recursive: true, force: true });
       fs.mkdirSync(workDir, { recursive: true });
       const zipPath = path.join(workDir, latest.assetName || `Sytronic-Runner-${latest.latestVersion}-win-x64.zip`);
+      control = new UpdateDownloadControl();
+      activeUpdateControl = control;
 
-      await downloadReleaseAsset({
-        url: latest.downloadUrl,
-        dest: zipPath,
-        expectedSha256: latest.sha256,
-        expectedSize: latest.assetSize,
-        onProgress: (progress) => {
-          const now = Date.now();
-          if (now - lastProgressAt > 150 || (progress.total && progress.received >= progress.total)) {
-            lastProgressAt = now;
-            sendProgress({ phase: 'downloading', received: progress.received, total: progress.total });
+      try {
+        await downloadReleaseAsset({
+          url: latest.downloadUrl,
+          dest: zipPath,
+          expectedSha256: latest.sha256,
+          expectedSize: latest.assetSize,
+          control,
+          allowLocalDownload: Boolean(process.env.SYTRONIC_UPDATE_FEED_URL),
+          onProgress: (progress) => {
+            if (control?.paused || control?.cancelled) return;
+            const now = Date.now();
+            if (now - lastProgressAt > 150 || (progress.total && progress.received >= progress.total)) {
+              lastProgressAt = now;
+              sendProgress({ phase: 'downloading', received: progress.received, total: progress.total });
+            }
+          },
+        });
+      } catch (downloadError) {
+        if (downloadError instanceof UpdateDownloadCancelledError || control?.cancelled) {
+          activeUpdateControl = null;
+          updateInstallInProgress = false;
+          if (workDir) {
+            try {
+              fs.rmSync(workDir, { recursive: true, force: true });
+            } catch {
+              /* ignore cleanup failure */
+            }
           }
-        },
-      });
+          sendProgress({ phase: 'cancelled' });
+          return { installing: false, cancelled: true };
+        }
+        throw downloadError;
+      }
+      activeUpdateControl = null;
+      control = null;
       sendProgress({ phase: 'installing' });
 
       const installer = prepareUpdateInstaller({
@@ -504,24 +537,33 @@ function registerIpc() {
         zipPath,
         relaunch: true,
       });
-      const helper = spawn(installer.command, installer.args, {
-        cwd: workDir,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        env: process.env,
-      });
+      const helperOut = fs.openSync(path.join(workDir, 'helper.stdout.log'), 'a');
+      const helperErr = fs.openSync(path.join(workDir, 'helper.stderr.log'), 'a');
+      let helper;
+      try {
+        helper = spawn(installer.command, installer.args, {
+          cwd: workDir,
+          detached: true,
+          stdio: ['ignore', helperOut, helperErr],
+          windowsHide: true,
+          env: process.env,
+        });
+      } finally {
+        fs.closeSync(helperOut);
+        fs.closeSync(helperErr);
+      }
+      helper.on('error', (error) => console.error('[updates:install] helper error', error));
+      if (!helper.pid) throw new Error('Could not start the update helper.');
       helper.unref();
-      await new Promise((resolve, reject) => {
-        helper.once('spawn', resolve);
-        helper.once('error', reject);
-      });
+      console.error('[updates:install] helper started', helper.pid);
       setTimeout(() => {
         isQuitting = true;
         app.quit();
       }, 1200);
       return { installing: true, version: latest.latestVersion };
     } catch (error) {
+      const wasCancelled = error instanceof UpdateDownloadCancelledError || Boolean(control?.cancelled);
+      activeUpdateControl = null;
       updateInstallInProgress = false;
       if (workDir) {
         try {
@@ -530,8 +572,28 @@ function registerIpc() {
           /* ignore cleanup failure */
         }
       }
+      if (wasCancelled) return { installing: false, cancelled: true };
+      console.error('[updates:install]', error?.stack || error);
       throw error;
     }
+  });
+
+  handle('updates:pause', () => {
+    if (!activeUpdateControl || activeUpdateControl.cancelled) throw new Error('No update is downloading.');
+    activeUpdateControl.pause();
+    return { paused: true };
+  });
+
+  handle('updates:resume', () => {
+    if (!activeUpdateControl || activeUpdateControl.cancelled) throw new Error('No paused update download was found.');
+    activeUpdateControl.resume();
+    return { paused: false };
+  });
+
+  handle('updates:cancel', () => {
+    if (!activeUpdateControl || activeUpdateControl.cancelled) return { cancelling: false };
+    activeUpdateControl.cancel();
+    return { cancelling: true };
   });
 }
 

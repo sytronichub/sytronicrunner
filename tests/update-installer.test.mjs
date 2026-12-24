@@ -8,7 +8,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strToU8, zipSync } from 'fflate';
 
-import { downloadReleaseAsset, isAllowedDownloadUrl, prepareUpdateInstaller } from '../electron/core/update-installer.js';
+import {
+  UpdateDownloadControl,
+  downloadReleaseAsset,
+  isAllowedDownloadUrl,
+  prepareUpdateInstaller,
+} from '../electron/core/update-installer.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assetUrl =
@@ -26,6 +31,7 @@ function sha256(buffer) {
 
 test('only release zip download URLs for this repository are allowed', () => {
   assert.equal(isAllowedDownloadUrl(assetUrl), true);
+  assert.equal(isAllowedDownloadUrl(assetUrl, true), true, 'test override still allows normal GitHub downloads');
   assert.equal(isAllowedDownloadUrl(assetUrl + '?download=1'), true);
   assert.equal(isAllowedDownloadUrl('http://github.com/sytronichub/sytronicrunner/releases/download/v0.5.0/a.zip'), false);
   assert.equal(isAllowedDownloadUrl('https://github.com/sytronichub/other/releases/download/v0.5.0/a.zip'), false);
@@ -33,6 +39,10 @@ test('only release zip download URLs for this repository are allowed', () => {
   assert.equal(isAllowedDownloadUrl('https://github.com.evil.test/sytronichub/sytronicrunner/releases/download/v0.5.0/a.zip'), false);
   assert.equal(isAllowedDownloadUrl('https://user:pass@github.com/sytronichub/sytronicrunner/releases/download/v0.5.0/a.zip'), false);
   assert.equal(isAllowedDownloadUrl(null), false);
+  assert.equal(isAllowedDownloadUrl('http://127.0.0.1:12345/Sytronic-Runner-test.zip'), false);
+  assert.equal(isAllowedDownloadUrl('http://127.0.0.1:12345/Sytronic-Runner-test.zip', true), true);
+  assert.equal(isAllowedDownloadUrl('http://localhost:12345/test.zip', true), true);
+  assert.equal(isAllowedDownloadUrl('http://example.test/test.zip', true), false);
 });
 
 test('update downloads stream to disk with progress and reject a bad checksum', async (t) => {
@@ -89,6 +99,7 @@ test('update downloads stream to disk with progress and reject a bad checksum', 
       expectedSha256: digest,
       expectedSize: payload.length + 1,
       fetchImpl: fakeFetch,
+      maxRetries: 1,
     }),
     /size did not match/i,
   );
@@ -108,6 +119,156 @@ test('update downloads stream to disk with progress and reject a bad checksum', 
     /not allowed/i,
   );
   assert.equal(called, false);
+});
+
+function rangeFetch(payload, { chunkSize = 1024, delayMs = 4 } = {}) {
+  const calls = [];
+  const fetchImpl = async (_url, options = {}) => {
+    const range = options.headers?.Range || null;
+    let start = 0;
+    if (range) {
+      const match = /^bytes=(\d+)-$/.exec(range);
+      if (!match) throw new Error('unexpected Range header ' + range);
+      start = Number(match[1]);
+    }
+    calls.push({ range });
+    const body = payload.subarray(start);
+    let offset = 0;
+    let timer = null;
+    const stream = new ReadableStream({
+      start(controller) {
+        const abort = () => {
+          if (timer) clearTimeout(timer);
+          try {
+            controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+          } catch {
+            /* already closed */
+          }
+        };
+        if (options.signal?.aborted) {
+          abort();
+          return;
+        }
+        options.signal?.addEventListener('abort', abort, { once: true });
+        const push = () => {
+          if (options.signal?.aborted) return;
+          if (offset >= body.length) {
+            try {
+              controller.close();
+            } catch {
+              /* already closed */
+            }
+            return;
+          }
+          const end = Math.min(offset + chunkSize, body.length);
+          controller.enqueue(body.subarray(offset, end));
+          offset = end;
+          timer = setTimeout(push, delayMs);
+        };
+        push();
+      },
+      cancel() {
+        if (timer) clearTimeout(timer);
+      },
+    });
+    const headers = { 'content-length': String(body.length) };
+    if (start > 0) headers['content-range'] = `bytes ${start}-${payload.length - 1}/${payload.length}`;
+    return new Response(stream, { status: start > 0 ? 206 : 200, headers });
+  };
+  return { fetchImpl, calls };
+}
+
+test('pausing aborts the current request and resuming continues with a Range request', async (t) => {
+  const dir = makeTempDir(t);
+  const payload = Buffer.from(Array.from({ length: 8192 }, (_, index) => (index * 37 + 11) % 256));
+  const digest = sha256(payload);
+  const { fetchImpl, calls } = rangeFetch(payload, { chunkSize: 512, delayMs: 3 });
+  const dest = path.join(dir, 'paused.zip');
+  const control = new UpdateDownloadControl();
+  let pausedAt = null;
+  let resumeTimer = null;
+  const result = await downloadReleaseAsset({
+    url: assetUrl,
+    dest,
+    expectedSha256: digest,
+    expectedSize: payload.length,
+    fetchImpl,
+    control,
+    onProgress: ({ received }) => {
+      if (!pausedAt && received >= 1024) {
+        pausedAt = received;
+        control.pause();
+        resumeTimer = setTimeout(() => control.resume(), 80);
+      }
+    },
+  });
+  clearTimeout(resumeTimer);
+  assert.ok(pausedAt >= 1024);
+  assert.equal(result.sha256, digest);
+  assert.deepEqual(fs.readFileSync(dest), payload);
+  assert.ok(calls.length >= 2);
+  assert.equal(calls[1].range, `bytes=${pausedAt}-`);
+});
+
+test('cancelling a paused download rejects, removes the partial file, and allows no further requests', async (t) => {
+  const dir = makeTempDir(t);
+  const payload = Buffer.from('cancel-me'.repeat(2000));
+  const digest = sha256(payload);
+  const { fetchImpl, calls } = rangeFetch(payload, { chunkSize: 512, delayMs: 2 });
+  const dest = path.join(dir, 'cancelled.zip');
+  const control = new UpdateDownloadControl();
+  const promise = downloadReleaseAsset({
+    url: assetUrl,
+    dest,
+    expectedSha256: digest,
+    expectedSize: payload.length,
+    fetchImpl,
+    control,
+    onProgress: ({ received }) => {
+      if (received > 0 && !control.cancelled) control.pause();
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  control.cancel();
+  await assert.rejects(promise, (error) => error.code === 'UPDATE_CANCELLED');
+  assert.equal(fs.existsSync(dest), false);
+  const callsAtCancel = calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(calls.length, callsAtCancel, 'a cancelled download makes no further requests');
+});
+
+test('an early-ended response is retried from the bytes already written', async (t) => {
+  const dir = makeTempDir(t);
+  const payload = Buffer.from('resume-after-eof'.repeat(3000));
+  const digest = sha256(payload);
+  let first = true;
+  let ranges = [];
+  const fetchImpl = async (_url, options) => {
+    ranges.push(options.headers?.Range || null);
+    if (first) {
+      first = false;
+      const half = payload.subarray(0, 12000);
+      return new Response(half, { status: 200, headers: { 'content-length': String(half.length) } });
+    }
+    const start = Number(/^bytes=(\d+)-$/.exec(options.headers.Range)[1]);
+    return new Response(payload.subarray(start), {
+      status: 206,
+      headers: { 'content-length': String(payload.length - start), 'content-range': `bytes ${start}-${payload.length - 1}/${payload.length}` },
+    });
+  };
+  const dest = path.join(dir, 'retry.zip');
+  const result = await downloadReleaseAsset({
+    url: assetUrl,
+    dest,
+    expectedSha256: digest,
+    expectedSize: payload.length,
+    fetchImpl,
+  });
+  assert.equal(result.sha256, digest);
+  assert.deepEqual(fs.readFileSync(dest), payload);
+  assert.equal(ranges.length, 2);
+  assert.equal(ranges[0], null);
+  assert.equal(ranges[1], 'bytes=12000-');
 });
 
 test('the PowerShell update helper replaces app files, preserves data, and can run without relaunch', (t) => {

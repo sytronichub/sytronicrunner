@@ -13,6 +13,7 @@ tests/.ui-run-*/
 tests/.tray-run-*/
 tests/.i18n-ui-run-*/
 tests/.update-ui-run-*/
+tests/.update-install-run-*/
 tests/.icon-probe/
 tests/.icon-probe-data/
 tests/*.log

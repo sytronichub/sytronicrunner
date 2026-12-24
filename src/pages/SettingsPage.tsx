@@ -13,6 +13,7 @@ type UpdateState =
   | { status: 'current'; result: UpdateCheckResult }
   | { status: 'available'; result: UpdateCheckResult }
   | { status: 'downloading'; result: UpdateCheckResult; received: number; total: number | null }
+  | { status: 'paused'; result: UpdateCheckResult; received: number; total: number | null }
   | { status: 'installing'; result: UpdateCheckResult }
   | { status: 'error'; message: string };
 
@@ -29,7 +30,10 @@ export function SettingsPage() {
   const systemLanguage = data.runtime.systemLanguage;
   const profileCount = data.workspace.profiles.length;
   const updateBusy =
-    updateState.status === 'checking' || updateState.status === 'downloading' || updateState.status === 'installing';
+    updateState.status === 'checking' ||
+    updateState.status === 'downloading' ||
+    updateState.status === 'paused' ||
+    updateState.status === 'installing';
 
   useEffect(() => {
     return window.sytronic.onUpdateProgress((progress) => {
@@ -106,7 +110,10 @@ export function SettingsPage() {
     setUpdateState({ status: 'downloading', result, received: 0, total: result.assetSize ?? null });
     try {
       const outcome = await window.sytronic.installUpdate(result.latestVersion);
-      if (outcome.installing) {
+      if (outcome.cancelled) {
+        setUpdateState({ status: 'available', result });
+        app.toast(t('settings.updateCancelled'));
+      } else if (outcome.installing) {
         setUpdateState({ status: 'installing', result });
       } else {
         setUpdateState({
@@ -119,6 +126,43 @@ export function SettingsPage() {
     }
   };
 
+  const pauseUpdate = async () => {
+    if (updateState.status !== 'downloading') return;
+    try {
+      await window.sytronic.pauseUpdate();
+      setUpdateState((current) =>
+        current.status === 'downloading'
+          ? { status: 'paused', result: current.result, received: current.received, total: current.total }
+          : current,
+      );
+    } catch (caught) {
+      setUpdateState({ status: 'error', message: app.cleanError(caught) });
+    }
+  };
+
+  const resumeUpdate = async () => {
+    if (updateState.status !== 'paused') return;
+    try {
+      await window.sytronic.resumeUpdate();
+      setUpdateState((current) =>
+        current.status === 'paused'
+          ? { status: 'downloading', result: current.result, received: current.received, total: current.total }
+          : current,
+      );
+    } catch (caught) {
+      setUpdateState({ status: 'error', message: app.cleanError(caught) });
+    }
+  };
+
+  const cancelUpdate = async () => {
+    if (updateState.status !== 'downloading' && updateState.status !== 'paused') return;
+    try {
+      await window.sytronic.cancelUpdate();
+    } catch (caught) {
+      setUpdateState({ status: 'error', message: app.cleanError(caught) });
+    }
+  };
+
   const closeOptions = [
     { value: 'ask', label: t('settings.closeAsk'), help: t('settings.closeAskHelp') },
     { value: 'tray', label: t('settings.closeTray'), help: t('settings.closeTrayHelp') },
@@ -126,7 +170,7 @@ export function SettingsPage() {
   ] as const;
   const currentCloseHelp = closeOptions.find((option) => option.value === closeBehavior)?.help || '';
   const downloadPercent =
-    updateState.status === 'downloading' && updateState.total
+    (updateState.status === 'downloading' || updateState.status === 'paused') && updateState.total
       ? Math.min(100, Math.max(0, Math.round((updateState.received / updateState.total) * 100)))
       : null;
 
@@ -310,16 +354,54 @@ export function SettingsPage() {
               </div>
             </div>
           ) : null}
-          {updateState.status === 'downloading' ? (
-            <div className="update-result update-result--downloading" role="status">
-              <div className="update-progress-copy">
-                <strong>{t('settings.downloadingUpdate', { version: updateState.result.latestVersion })}</strong>
-                <span>
-                  {updateState.total
-                    ? `${formatBytes(updateState.received, app.locale)} / ${formatBytes(updateState.total, app.locale)}`
-                    : formatBytes(updateState.received, app.locale)}
-                  {downloadPercent !== null ? ` · ${downloadPercent}%` : ''}
-                </span>
+          {updateState.status === 'downloading' || updateState.status === 'paused' ? (
+            <div
+              className={`update-result update-result--downloading ${updateState.status === 'paused' ? 'is-paused' : ''}`}
+              role="status"
+            >
+              <div className="update-progress-head">
+                <div className="update-progress-copy">
+                  <strong>
+                    {t(updateState.status === 'paused' ? 'settings.updatePaused' : 'settings.downloadingUpdate', {
+                      version: updateState.result.latestVersion,
+                    })}
+                  </strong>
+                  <span>
+                    {updateState.total
+                      ? `${formatBytes(updateState.received, app.locale)} / ${formatBytes(updateState.total, app.locale)}`
+                      : formatBytes(updateState.received, app.locale)}
+                    {downloadPercent !== null ? ` · ${downloadPercent}%` : ''}
+                  </span>
+                </div>
+                <div className="update-actions">
+                  {updateState.status === 'downloading' ? (
+                    <button
+                      type="button"
+                      id="pause-update"
+                      className="btn btn-secondary btn-compact"
+                      onClick={() => void pauseUpdate()}
+                    >
+                      {t('settings.pauseUpdate')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      id="resume-update"
+                      className="btn btn-primary btn-compact"
+                      onClick={() => void resumeUpdate()}
+                    >
+                      {t('settings.resumeUpdate')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    id="cancel-update"
+                    className="btn btn-secondary btn-compact"
+                    onClick={() => void cancelUpdate()}
+                  >
+                    {t('settings.cancelUpdate')}
+                  </button>
+                </div>
               </div>
               <div
                 className={`update-progress-track ${downloadPercent === null ? 'is-indeterminate' : ''}`}

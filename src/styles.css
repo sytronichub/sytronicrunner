@@ -2017,6 +2017,22 @@ code {
   display: block;
 }
 
+.update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.update-progress-head .update-progress-copy {
+  flex: 1 1 320px;
+}
+
+.update-result--downloading.is-paused .update-progress-track span {
+  background: #96958d;
+}
+
 .update-progress-copy {
   display: flex;
   align-items: baseline;
