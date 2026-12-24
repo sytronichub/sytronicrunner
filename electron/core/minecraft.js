@@ -25,6 +25,8 @@ function detectLoader(id, data) {
   const text = `${id} ${libraries}`.toLowerCase();
   if (text.includes('fabric-loader') || text.includes('net.fabricmc:fabric-loader')) return 'fabric';
   if (text.includes('quilt-loader') || text.includes('org.quiltmc:quilt-loader')) return 'quilt';
+  if (text.includes('liteloader')) return 'liteloader';
+  if (text.includes('optifine')) return 'optifine';
   if (text.includes('neoforge')) return 'neoforge';
   if (/\bforge\b/.test(text) || text.includes('minecraftforge')) return 'forge';
   return 'vanilla';
@@ -467,6 +469,12 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
     if (fs.existsSync(loggingPath)) {
       jvm.push(String(loggingClient.argument).replace(/\$\{path\}/g, loggingPath));
     }
+  }
+  if (session.authlibApiRoot) {
+    if (!session.authlibJar || !fs.existsSync(session.authlibJar)) {
+      throw new Error('authlib-injector is missing. Sign in to the third-party account again.');
+    }
+    jvm.unshift(`-javaagent:${session.authlibJar}=${session.authlibApiRoot}`);
   }
 
   let game = legacyArguments

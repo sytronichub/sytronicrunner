@@ -136,7 +136,13 @@ export function MinecraftProfilePage() {
           </div>
           <div className="minecraft-profile-info">
             <div className="eyebrow">
-              {t(accountMode === 'offline' ? 'minecraft.profileEyebrowOffline' : 'minecraft.profileEyebrow')}
+              {t(
+                accountMode === 'offline'
+                  ? 'minecraft.profileEyebrowOffline'
+                  : accountMode === 'authlib'
+                    ? 'minecraft.profileEyebrowAuthlib'
+                    : 'minecraft.profileEyebrow',
+              )}
             </div>
             <h2>{info?.name || account.name}</h2>
             <dl className="minecraft-profile-facts">
@@ -156,11 +162,27 @@ export function MinecraftProfilePage() {
               </div>
               <div>
                 <dt>{t('minecraft.accountType')}</dt>
-                <dd>{t(accountMode === 'offline' ? 'minecraft.offlineAccount' : 'minecraft.microsoftAccount')}</dd>
+                <dd>
+                  {t(
+                    accountMode === 'offline'
+                      ? 'minecraft.offlineAccount'
+                      : accountMode === 'authlib'
+                        ? 'minecraft.authlibAccount'
+                        : 'minecraft.microsoftAccount',
+                  )}
+                </dd>
               </div>
               <div>
                 <dt>{t('minecraft.launchMode')}</dt>
-                <dd>{t(accountMode === 'offline' ? 'minecraft.modeOfflineLabel' : 'minecraft.modeOnlineLabel')}</dd>
+                <dd>
+                  {t(
+                    accountMode === 'offline'
+                      ? 'minecraft.modeOfflineLabel'
+                      : accountMode === 'authlib'
+                        ? 'minecraft.modeAuthlibLabel'
+                        : 'minecraft.modeOnlineLabel',
+                  )}
+                </dd>
               </div>
             </dl>
             {info?.skin ? (

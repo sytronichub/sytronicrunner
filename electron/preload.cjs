@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('sytronic', {
   getMinecraftManifest: () => invoke('minecraft:manifest'),
   downloadMinecraftVersion: (input) => invoke('minecraft:download-version', input),
   cancelMinecraftDownload: () => invoke('minecraft:download-cancel'),
+  pauseMinecraftDownload: () => invoke('minecraft:pause-download'),
   downloadMatchingJava: (input) => invoke('minecraft:download-java', input),
   importMinecraftMods: (profileId, kind) => invoke('dialog:pick-minecraft-mods', profileId, kind),
   startMinecraftLogin: () => invoke('minecraft:login-start'),
@@ -43,6 +44,10 @@ contextBridge.exposeInMainWorld('sytronic', {
   setMinecraftAccountMode: (mode) => invoke('minecraft:set-mode', mode),
   pickMinecraftSkin: () => invoke('dialog:pick-minecraft-skin'),
   saveMinecraftOfflineAccount: (input) => invoke('minecraft:save-local-account', input),
+  getMinecraftAccounts: () => invoke('minecraft:accounts'),
+  activateMinecraftAccount: (key) => invoke('minecraft:activate-account', key),
+  removeMinecraftAccount: (key) => invoke('minecraft:remove-account', key),
+  loginMinecraftAuthlib: (input) => invoke('minecraft:login-authlib', input),
 
   updateSettings: (patch) => invoke('settings:update', patch),
   openDataFolder: () => invoke('app:open-data-folder'),

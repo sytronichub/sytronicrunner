@@ -199,6 +199,16 @@ test('Minecraft launch arguments merge Fabric inheritance, libraries, natives, a
   assert.equal(offline.args[offline.args.indexOf('--accessToken') + 1], '0');
   assert.equal(offline.args[offline.args.indexOf('--userType') + 1], 'legacy');
   assert.equal(offline.args[offline.args.indexOf('--uuid') + 1], offlineUuid('OfflineAlex'));
+
+  const authlibJar = path.join(dataDir, 'authlib-injector-test.jar');
+  fs.writeFileSync(authlibJar, 'jar fixture');
+  const authlibLaunch = buildMinecraftLaunch({
+    profile,
+    dataDir,
+    session: { ...session, authlibApiRoot: 'https://example.com/api/yggdrasil/', authlibJar },
+    appVersion: '0.6.6',
+  });
+  assert.ok(authlibLaunch.args.includes(`-javaagent:${authlibJar}=https://example.com/api/yggdrasil/`));
 });
 
 test('Minecraft JAR metadata and staged mods are isolated from the user mods folder', (t) => {
@@ -876,4 +886,139 @@ test('required Java major comes from the version javaVersion metadata', (t) => {
     JSON.stringify({ id: '1.20.1', javaVersion: { majorVersion: 17 } }),
   );
   assert.equal(requiredJavaMajorForVersion(gameDir, '1.20.1'), 17);
+});
+
+test('multi-account registry keeps several offline accounts and an authlib third-party account', async (t) => {
+  const dataDir = tempDir(t);
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.from(text, 'utf8'),
+    decryptString: (buffer) => Buffer.from(buffer).toString('utf8'),
+  };
+  const uuid = '11111111111111111111111111111111';
+  const normalized = '11111111-1111-1111-1111-111111111111';
+  const calls = [];
+  let refreshedToken = 'access-token-1';
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method || 'GET', body: options.body || '' });
+    if (String(url).endsWith('/authserver/authenticate')) {
+      return new Response(JSON.stringify({
+        accessToken: 'access-token-1',
+        clientToken: 'client-token',
+        selectedProfile: { id: uuid, name: 'ThirdPlayer' },
+        availableProfiles: [{ id: uuid, name: 'ThirdPlayer' }],
+      }), { status: 200 });
+    }
+    if (String(url).endsWith('/authserver/validate')) {
+      return new Response(null, { status: 204 });
+    }
+    if (String(url).endsWith('/authserver/refresh')) {
+      refreshedToken = 'access-token-2';
+      return new Response(JSON.stringify({ accessToken: refreshedToken, clientToken: 'client-token' }), { status: 200 });
+    }
+    throw new Error('unexpected authlib URL ' + url);
+  };
+  const manager = new MinecraftAuthManager({ dataDir, safeStorage, fetchImpl });
+  await manager.load();
+  manager.saveLocalAccount({ username: 'Alex', skinPath: '' });
+  manager.saveLocalAccount({ username: 'Bob', skinPath: '' });
+  assert.equal(manager.offlineAccounts.length, 2);
+  const result = await manager.loginAuthlib({
+    serverUrl: 'https://auth.example.test/api/yggdrasil/',
+    username: 'third-user',
+    password: 'not-stored-password',
+  });
+  assert.equal(result.mode, 'authlib');
+  assert.equal(result.account.name, 'ThirdPlayer');
+  assert.equal(result.account.id, normalized);
+  assert.equal(result.account.serverUrl, 'https://auth.example.test/api/yggdrasil');
+  assert.match(calls[0].url, /^https:\/\/auth\.example\.test\/api\/yggdrasil\/authserver\/authenticate$/);
+  assert.equal(JSON.parse(calls[0].body).password, 'not-stored-password');
+  const accountsView = manager.getAccountsView();
+  assert.equal(accountsView.accounts.filter((entry) => entry.kind === 'offline').length, 2);
+  assert.equal(accountsView.accounts.some((entry) => entry.kind === 'authlib' && entry.serverName === 'auth.example.test'), true);
+  assert.equal(manager.getOfflineSession().name, 'Bob');
+
+  const authlibSession = await manager.ensureSession();
+  assert.equal(authlibSession.mode, 'authlib');
+  assert.equal(authlibSession.accessToken, 'access-token-1');
+  assert.equal(authlibSession.userType, 'mojang');
+  assert.equal(authlibSession.authlibApiRoot, 'https://auth.example.test/api/yggdrasil');
+  assert.ok(calls.some((call) => call.url.endsWith('/authserver/validate')));
+
+  manager.activateAccount(`offline:${manager.offlineAccounts[0].id}`);
+  assert.equal(manager.getMode(), 'offline');
+  assert.equal(manager.getAccount().name, manager.offlineAccounts[0].username);
+  manager.activateAccount(`authlib:${normalized}`);
+  assert.equal(manager.getMode(), 'authlib');
+  manager.removeAccount(`offline:${manager.offlineAccounts[1].id}`);
+  assert.equal(manager.offlineAccounts.length, 1);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'minecraft-local-account.json'), 'utf8').includes('not-stored-password'), false);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'minecraft-authlib-accounts.json'), 'utf8').includes('not-stored-password'), false);
+
+  const reloaded = new MinecraftAuthManager({ dataDir, safeStorage, fetchImpl });
+  await reloaded.load();
+  assert.equal(reloaded.getMode(), 'authlib');
+  assert.equal(reloaded.getAccount().name, 'ThirdPlayer');
+  assert.equal(reloaded.getAccount().serverName, 'auth.example.test');
+  assert.equal(reloaded.offlineAccounts.length, 1);
+  assert.equal(reloaded.authlibAccounts.length, 1);
+  assert.equal(reloaded.getLocalAccount().username, 'Alex');
+  await assert.rejects(() => reloaded.loginAuthlib({ serverUrl: 'http://example.com/api', username: 'a', password: 'b' }), /must use HTTPS/);
+});
+
+test('LiteLoader online installer creates a legacy launch-wrapper version and downloads its libraries', async (t) => {
+  const gameDir = path.join(tempDir(t), '.minecraft');
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.12.2'), { recursive: true });
+  fs.writeFileSync(
+    path.join(gameDir, 'versions', '1.12.2', '1.12.2.json'),
+    JSON.stringify({
+      id: '1.12.2',
+      type: 'release',
+      mainClass: 'net.minecraft.client.main.Main',
+      minecraftArguments: '--username ${auth_player_name} --session ${auth_session} --version ${version_name}',
+      libraries: [],
+    }),
+  );
+  const listUrl = 'https://bmclapi2.bangbang93.com/liteloader/list?mcversion=1.12.2';
+  const downloadUrl = 'https://bmclapi2.bangbang93.com/liteloader/download?version=1.12.2-SNAPSHOT';
+  const fetchImpl = async (url) => {
+    if (url === listUrl) {
+      return new Response(JSON.stringify({
+        mcversion: '1.12.2',
+        build: {
+          version: '1.12.2-SNAPSHOT',
+          file: 'liteloader-1.12.2-SNAPSHOT.jar',
+          tweakClass: 'com.mumfrey.liteloader.launch.LiteLoaderTweaker',
+          libraries: [{ name: 'net.minecraft:launchwrapper:1.12' }, { name: 'org.ow2.asm:asm-all:5.2' }],
+        },
+      }), { status: 200 });
+    }
+    if (url === downloadUrl) return new Response('liteloader jar', { status: 200 });
+    if (url === 'https://bmclapi2.bangbang93.com/maven/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar') {
+      return new Response('launchwrapper', { status: 200 });
+    }
+    if (url === 'https://bmclapi2.bangbang93.com/maven/org/ow2/asm/asm-all/5.2/asm-all-5.2.jar') {
+      return new Response('asm-all', { status: 200 });
+    }
+    throw new Error('unexpected LiteLoader URL ' + url);
+  };
+  const progress = [];
+  const result = await installMinecraftLoader({
+    loader: 'liteloader',
+    gameVersion: '1.12.2',
+    gameDir,
+    fetchImpl,
+    onProgress: (entry) => progress.push(entry),
+  });
+  assert.equal(result.loader, 'liteloader');
+  assert.equal(result.versionId, '1.12.2-LiteLoader1.12.2-SNAPSHOT');
+  const json = JSON.parse(fs.readFileSync(path.join(gameDir, 'versions', result.versionId, `${result.versionId}.json`), 'utf8'));
+  assert.equal(json.inheritsFrom, '1.12.2');
+  assert.equal(json.mainClass, 'net.minecraft.launchwrapper.Launch');
+  assert.match(json.minecraftArguments, /--tweakClass com\.mumfrey\.liteloader\.launch\.LiteLoaderTweaker$/);
+  assert.ok(json.libraries.some((library) => library.name === 'com.mumfrey:liteloader:1.12.2-SNAPSHOT'));
+  assert.equal(listMinecraftVersions(gameDir).find((entry) => entry.id === result.versionId).loader, 'liteloader');
+  assert.ok(fs.existsSync(path.join(gameDir, 'libraries', 'com', 'mumfrey', 'liteloader', '1.12.2-SNAPSHOT', 'liteloader-1.12.2-SNAPSHOT.jar')));
+  assert.ok(progress.some((entry) => entry.phase === 'loader-download'));
 });

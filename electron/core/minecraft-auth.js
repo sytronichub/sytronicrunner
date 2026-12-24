@@ -253,11 +253,17 @@ export class MinecraftAuthManager {
     this.fetchImpl = fetchImpl;
     this.file = path.join(dataDir, 'minecraft-account.json');
     this.localFile = path.join(dataDir, 'minecraft-local-account.json');
+    this.authlibFile = path.join(dataDir, 'minecraft-authlib-accounts.json');
     this.state = null;
     this.pending = null;
     this.persisted = false;
     this.mode = 'online';
+    this.activeKind = 'microsoft';
     this.localAccount = null;
+    this.offlineAccounts = [];
+    this.authlibAccounts = [];
+    this.activeOfflineId = null;
+    this.activeAuthlibId = null;
   }
 
   async load() {
@@ -280,16 +286,58 @@ export class MinecraftAuthManager {
     try {
       if (fs.existsSync(this.localFile)) {
         const local = JSON.parse(fs.readFileSync(this.localFile, 'utf8'));
-        this.mode = local?.mode === 'offline' ? 'offline' : 'online';
-        if (local?.username) {
-          this.localAccount = {
-            username: String(local.username),
-            skinPath: local.skinPath && fs.existsSync(local.skinPath) ? String(local.skinPath) : '',
-          };
+        const accounts = Array.isArray(local.offlineAccounts) ? local.offlineAccounts : [];
+        this.offlineAccounts = accounts
+          .filter((account) => account && account.username)
+          .map((account) => ({
+            id: String(account.id || offlineUuid(String(account.username))),
+            username: String(account.username),
+            skinPath: account.skinPath && fs.existsSync(account.skinPath) ? String(account.skinPath) : '',
+          }));
+        if (local.username) {
+          const id = offlineUuid(String(local.username));
+          if (!this.offlineAccounts.some((account) => account.id === id)) {
+            this.offlineAccounts.push({
+              id,
+              username: String(local.username),
+              skinPath: local.skinPath && fs.existsSync(local.skinPath) ? String(local.skinPath) : '',
+            });
+          }
         }
+        this.activeOfflineId = local.activeOfflineId || (local.mode === 'offline' && local.username ? offlineUuid(String(local.username)) : this.offlineAccounts[0]?.id || null);
+        this.activeAuthlibId = local.activeAuthlibId || null;
+        this.activeKind = ['microsoft', 'offline', 'authlib'].includes(local.activeKind)
+          ? local.activeKind
+          : local.mode === 'authlib'
+            ? 'authlib'
+            : local.mode === 'offline'
+              ? 'offline'
+              : 'microsoft';
+        this.localAccount = this.offlineAccounts.find((account) => account.id === this.activeOfflineId) || null;
+        this.mode = this.activeKind === 'authlib' ? 'authlib' : this.activeKind === 'offline' ? 'offline' : 'online';
       }
     } catch {
+      this.offlineAccounts = [];
       this.localAccount = null;
+      this.activeOfflineId = null;
+      this.activeKind = 'microsoft';
+      this.mode = 'online';
+    }
+    if (fs.existsSync(this.authlibFile) && this.safeStorage?.isEncryptionAvailable?.()) {
+      try {
+        const stored = JSON.parse(fs.readFileSync(this.authlibFile, 'utf8'));
+        if (stored?.data && stored?.encrypted) {
+          const decrypted = JSON.parse(this.safeStorage.decryptString(Buffer.from(stored.data, 'base64')));
+          if (Array.isArray(decrypted?.accounts)) {
+            this.authlibAccounts = decrypted.accounts.filter((account) => account?.id && account?.serverUrl && account?.serverName && account?.name && account?.accessToken);
+          }
+        }
+      } catch {
+        this.authlibAccounts = [];
+      }
+    }
+    if (this.activeKind === 'authlib' && !this.getActiveAuthlib()) {
+      this.activeKind = 'microsoft';
       this.mode = 'online';
     }
     return this.state;
@@ -302,6 +350,10 @@ export class MinecraftAuthManager {
         this.localFile,
         JSON.stringify({
           mode: this.mode,
+          activeKind: this.activeKind,
+          activeOfflineId: this.activeOfflineId,
+          activeAuthlibId: this.activeAuthlibId,
+          offlineAccounts: this.offlineAccounts,
           username: this.localAccount?.username || '',
           skinPath: this.localAccount?.skinPath || '',
         }),
@@ -309,6 +361,17 @@ export class MinecraftAuthManager {
       );
     } catch {
       /* the in-memory local account still works if the data folder is read-only */
+    }
+  }
+
+  saveAuthlibAccounts() {
+    try {
+      if (!this.safeStorage?.isEncryptionAvailable?.()) return;
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const data = this.safeStorage.encryptString(JSON.stringify({ accounts: this.authlibAccounts })).toString('base64');
+      fs.writeFileSync(this.authlibFile, JSON.stringify({ version: 1, encrypted: true, data }), 'utf8');
+    } catch {
+      /* authlib accounts stay in memory if encryption is unavailable */
     }
   }
 
@@ -336,16 +399,58 @@ export class MinecraftAuthManager {
     return this.mode;
   }
 
+  getActiveOffline() {
+    return this.offlineAccounts.find((account) => account.id === this.activeOfflineId) || this.localAccount || null;
+  }
+
+  getActiveAuthlib() {
+    return this.authlibAccounts.find((account) => account.id === this.activeAuthlibId) || null;
+  }
+
   getLocalAccount() {
-    return this.localAccount ? { ...this.localAccount } : null;
+    const account = this.getActiveOffline();
+    return account ? { username: account.username, skinPath: account.skinPath || '' } : null;
   }
 
   getAccount() {
     if (this.mode === 'offline') {
-      const username = this.localAccount?.username;
-      return username ? { id: offlineUuid(username), name: username, mode: 'offline' } : null;
+      const account = this.getActiveOffline();
+      return account ? { id: account.id, name: account.username, mode: 'offline' } : null;
+    }
+    if (this.mode === 'authlib') {
+      const account = this.getActiveAuthlib();
+      return account
+        ? { id: account.id, name: account.name, mode: 'authlib', serverName: account.serverName, serverUrl: account.serverUrl }
+        : null;
     }
     return this.state?.account ? { id: this.state.account.id, name: this.state.account.name, mode: 'online' } : null;
+  }
+
+  getActiveKey() {
+    if (this.mode === 'offline' && this.activeOfflineId) return `offline:${this.activeOfflineId}`;
+    if (this.mode === 'authlib' && this.activeAuthlibId) return `authlib:${this.activeAuthlibId}`;
+    return 'microsoft';
+  }
+
+  getAccountsView() {
+    const accounts = [];
+    if (this.state?.account) {
+      accounts.push({ key: 'microsoft', kind: 'online', name: this.state.account.name, id: this.state.account.id });
+    }
+    for (const account of this.offlineAccounts) {
+      accounts.push({ key: `offline:${account.id}`, kind: 'offline', name: account.username, id: account.id });
+    }
+    for (const account of this.authlibAccounts) {
+      accounts.push({
+        key: `authlib:${account.id}`,
+        kind: 'authlib',
+        name: account.name,
+        id: account.id,
+        serverName: account.serverName,
+        serverUrl: account.serverUrl,
+      });
+    }
+    return { accounts, activeKey: this.getActiveKey(), mode: this.mode };
   }
 
   getState() {
@@ -354,18 +459,90 @@ export class MinecraftAuthManager {
 
   setMode(mode) {
     if (mode !== 'online' && mode !== 'offline') throw new Error('Choose online or offline Minecraft mode.');
-    this.mode = mode;
+    if (mode === 'online') {
+      this.activeKind = 'microsoft';
+      this.mode = 'online';
+    } else {
+      this.activeKind = 'offline';
+      this.mode = 'offline';
+      if (!this.activeOfflineId) this.activeOfflineId = this.localAccount?.id || this.offlineAccounts[0]?.id || null;
+      this.localAccount = this.offlineAccounts.find((account) => account.id === this.activeOfflineId) || this.localAccount;
+    }
     this.saveLocalConfig();
     return { mode: this.mode, account: this.getAccount() };
   }
 
-  saveLocalAccount({ username, skinPath } = {}) {
+  activateAccount(key) {
+    if (key === 'microsoft') return this.setMode('online');
+    if (String(key).startsWith('offline:')) {
+      const id = String(key).slice('offline:'.length);
+      const account = this.offlineAccounts.find((item) => item.id === id);
+      if (!account) throw new Error('That offline account was not found.');
+      this.activeOfflineId = id;
+      this.localAccount = account;
+      this.activeKind = 'offline';
+      this.mode = 'offline';
+      this.saveLocalConfig();
+      return this.getState();
+    }
+    if (String(key).startsWith('authlib:')) {
+      const id = String(key).slice('authlib:'.length);
+      const account = this.authlibAccounts.find((item) => item.id === id);
+      if (!account) throw new Error('That third-party account was not found.');
+      this.activeAuthlibId = id;
+      this.activeKind = 'authlib';
+      this.mode = 'authlib';
+      this.saveLocalConfig();
+      return this.getState();
+    }
+    throw new Error('That Minecraft account was not found.');
+  }
+
+  removeAccount(key) {
+    const value = String(key || '');
+    if (value.startsWith('offline:')) {
+      const id = value.slice('offline:'.length);
+      this.offlineAccounts = this.offlineAccounts.filter((account) => account.id !== id);
+      if (this.activeOfflineId === id) {
+        this.activeOfflineId = this.offlineAccounts[0]?.id || null;
+        this.localAccount = this.offlineAccounts[0] || null;
+        if (this.mode === 'offline') {
+          if (!this.localAccount) {
+            this.activeKind = 'microsoft';
+            this.mode = 'online';
+          }
+        }
+      }
+    } else if (value.startsWith('authlib:')) {
+      const id = value.slice('authlib:'.length);
+      this.authlibAccounts = this.authlibAccounts.filter((account) => account.id !== id);
+      this.saveAuthlibAccounts();
+      if (this.activeAuthlibId === id) {
+        this.activeAuthlibId = this.authlibAccounts[0]?.id || null;
+        if (this.mode === 'authlib') {
+          if (this.activeAuthlibId) this.activeKind = 'authlib';
+          else {
+            this.activeKind = 'microsoft';
+            this.mode = 'online';
+          }
+        }
+      }
+    } else {
+      throw new Error('Use Sign out to disconnect the Microsoft account.');
+    }
+    this.saveLocalConfig();
+    return this.getState();
+  }
+
+  saveLocalAccount({ username, skinPath, id } = {}) {
     const name = String(username || '').trim();
     if (!name) throw new Error('Enter an offline username first.');
     if (name.length > 16 || /[\s\u0000-\u001f<>:"/\\|?*]/.test(name)) {
       throw new Error('Offline usernames must be 1–16 characters with no spaces or reserved symbols.');
     }
-    let nextSkin = this.localAccount?.skinPath || '';
+    const targetId = id && this.offlineAccounts.some((account) => account.id === id) ? String(id) : offlineUuid(name);
+    const existing = this.offlineAccounts.find((account) => account.id === targetId);
+    let nextSkin = existing?.skinPath || '';
     if (skinPath !== undefined) {
       const raw = String(skinPath || '').trim();
       if (!raw) nextSkin = '';
@@ -379,17 +556,23 @@ export class MinecraftAuthManager {
         nextSkin = dest;
       }
     }
-    this.localAccount = { username: name, skinPath: nextSkin };
+    const account = { id: targetId, username: name, skinPath: nextSkin };
+    const index = this.offlineAccounts.findIndex((item) => item.id === targetId);
+    if (index >= 0) this.offlineAccounts[index] = account;
+    else this.offlineAccounts.push(account);
+    this.activeOfflineId = targetId;
+    this.localAccount = account;
+    if (this.mode === 'offline') this.activeKind = 'offline';
     this.saveLocalConfig();
     return { mode: this.mode, account: this.getAccount(), localAccount: this.getLocalAccount() };
   }
 
   getOfflineSession() {
-    const username = this.localAccount?.username;
-    if (!username) throw new Error('Enter a local offline username first.');
+    const account = this.getActiveOffline();
+    if (!account) throw new Error('Enter a local offline username first.');
     return {
-      id: offlineUuid(username),
-      name: username,
+      id: account.id || offlineUuid(account.username),
+      name: account.username,
       accessToken: '0',
       xuid: '',
       userType: 'legacy',
@@ -398,20 +581,144 @@ export class MinecraftAuthManager {
   }
 
   getOfflineProfile() {
-    const username = this.localAccount?.username;
-    if (!username) return null;
+    const account = this.getActiveOffline();
+    if (!account) return null;
     let skinDataUrl = null;
-    if (this.localAccount.skinPath && fs.existsSync(this.localAccount.skinPath)) {
+    if (account.skinPath && fs.existsSync(account.skinPath)) {
       try {
-        skinDataUrl = `data:image/png;base64,${fs.readFileSync(this.localAccount.skinPath).toString('base64')}`;
+        skinDataUrl = `data:image/png;base64,${fs.readFileSync(account.skinPath).toString('base64')}`;
       } catch {
         skinDataUrl = null;
       }
     }
-    return { id: offlineUuid(username), name: username, mode: 'offline', skinDataUrl };
+    return { id: account.id || offlineUuid(account.username), name: account.username, mode: 'offline', skinDataUrl };
+  }
+
+  async authlibRequest(method, url, body = null, accessToken = null) {
+    let response;
+    try {
+      response = await this.fetchImpl(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'Sytronic-Runner/0.6.6',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: body === null ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      throw new Error('Could not reach the third-party authentication server.');
+    }
+    let data = null;
+    try {
+      const text = await response.text();
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    return { ok: response.ok, status: response.status, data };
+  }
+
+  static normalizeAuthlibUrl(raw) {
+    let url;
+    try {
+      url = new URL(String(raw || '').trim());
+    } catch {
+      throw new Error('Enter a valid third-party authentication server URL.');
+    }
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(url.hostname))) {
+      throw new Error('The third-party authentication server must use HTTPS (HTTP is only allowed for localhost).');
+    }
+    url.search = '';
+    url.hash = '';
+    return url.toString().replace(/\/+$/, '');
+  }
+
+  async loginAuthlib({ serverUrl, username, password } = {}) {
+    const apiRoot = MinecraftAuthManager.normalizeAuthlibUrl(serverUrl);
+    const user = String(username || '').trim();
+    if (!user || !password) throw new Error('Enter the third-party server address, username, and password.');
+    const result = await this.authlibRequest('POST', `${apiRoot}/authserver/authenticate`, {
+      agent: { name: 'Minecraft', version: 1 },
+      username: user,
+      password: String(password),
+      requestUser: true,
+    });
+    if (!result.ok) {
+      if (result.status === 403) throw new Error('Third-party sign-in failed: invalid username or password, or this account does not own the game.');
+      throw new Error(result.data?.errorMessage || result.data?.error || `Third-party sign-in failed (${result.status}).`);
+    }
+    const accessToken = String(result.data?.accessToken || '');
+    if (!accessToken) throw new Error('The third-party server did not return an access token.');
+    const profile = result.data?.selectedProfile || (Array.isArray(result.data?.availableProfiles) ? result.data.availableProfiles[0] : null);
+    if (!profile?.id || !profile?.name) throw new Error('This third-party account has no Minecraft profile.');
+    const id = normalizeUuid(profile.id);
+    const serverName = new URL(apiRoot).hostname;
+    const account = {
+      id,
+      serverUrl: apiRoot,
+      serverName,
+      username: user,
+      name: String(profile.name),
+      accessToken,
+      clientToken: String(result.data?.clientToken || ''),
+      updatedAt: new Date().toISOString(),
+    };
+    const index = this.authlibAccounts.findIndex((item) => item.id === id);
+    if (index >= 0) this.authlibAccounts[index] = account;
+    else this.authlibAccounts.push(account);
+    this.activeAuthlibId = id;
+    this.activeKind = 'authlib';
+    this.mode = 'authlib';
+    this.saveAuthlibAccounts();
+    this.saveLocalConfig();
+    return this.getState();
+  }
+
+  async ensureAuthlibSession() {
+    const account = this.getActiveAuthlib();
+    if (!account) throw new Error('Sign in to a third-party account first.');
+    let valid = false;
+    try {
+      const check = await this.authlibRequest('POST', `${account.serverUrl}/authserver/validate`, {
+        accessToken: account.accessToken,
+        clientToken: account.clientToken || undefined,
+      });
+      valid = check.ok;
+    } catch {
+      valid = false;
+    }
+    if (!valid) {
+      const refreshed = await this.authlibRequest('POST', `${account.serverUrl}/authserver/refresh`, {
+        accessToken: account.accessToken,
+        clientToken: account.clientToken || undefined,
+        requestUser: true,
+      });
+      if (!refreshed.ok || !refreshed.data?.accessToken) {
+        throw new Error('Third-party sign-in has expired. Sign in again from the Minecraft account panel.');
+      }
+      account.accessToken = String(refreshed.data.accessToken);
+      if (refreshed.data.clientToken) account.clientToken = String(refreshed.data.clientToken);
+      if (refreshed.data.selectedProfile?.name) account.name = String(refreshed.data.selectedProfile.name);
+      account.updatedAt = new Date().toISOString();
+      this.saveAuthlibAccounts();
+    }
+    return {
+      id: account.id,
+      name: account.name,
+      accessToken: account.accessToken,
+      clientToken: account.clientToken || '',
+      xuid: '',
+      userType: 'mojang',
+      mode: 'authlib',
+      authlibApiRoot: account.serverUrl,
+    };
   }
 
   async startLogin() {
+    this.activeKind = 'microsoft';
     this.mode = 'online';
     this.saveLocalConfig();
     const prompt = await requestDeviceCode({ fetchImpl: this.fetchImpl });
@@ -442,6 +749,7 @@ export class MinecraftAuthManager {
     });
     this.state = state;
     this.pending = null;
+    this.activeKind = 'microsoft';
     this.mode = 'online';
     this.saveLocalConfig();
     this.save();
@@ -450,6 +758,7 @@ export class MinecraftAuthManager {
 
   async ensureSession() {
     if (this.mode === 'offline') return this.getOfflineSession();
+    if (this.mode === 'authlib') return this.ensureAuthlibSession();
     if (this.state?.accessToken && this.state.account && this.state.expiresAt > Date.now() + 60_000) {
       return {
         id: this.state.account.id,

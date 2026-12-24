@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, ExternalLink, FolderOpen, LogIn, LogOut, Save, X } from 'lucide-react';
 import { useApp } from '../app-context';
-import type { GameProfile, MinecraftLoginPrompt } from '../types';
+import type { GameProfile, MinecraftAccountsView, MinecraftLoginPrompt } from '../types';
 import { Spinner } from './ui';
 
 export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
@@ -17,11 +17,36 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
   const [error, setError] = useState<string | null>(null);
   const [offlineUsername, setOfflineUsername] = useState(local?.username || '');
   const [offlineSkinPath, setOfflineSkinPath] = useState(local?.skinPath || '');
+  const [accountsView, setAccountsView] = useState<MinecraftAccountsView | null>(null);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
+  const [offlineEditingId, setOfflineEditingId] = useState<string | null>(null);
+  const [showAuthlib, setShowAuthlib] = useState(false);
+  const [authlibServer, setAuthlibServer] = useState('');
+  const [authlibUsername, setAuthlibUsername] = useState('');
+  const [authlibPassword, setAuthlibPassword] = useState('');
+  const [authlibBusy, setAuthlibBusy] = useState(false);
+
+  const loadAccounts = async () => {
+    try {
+      setAccountsView(await window.sytronic.getMinecraftAccounts());
+    } catch {
+      setAccountsView(null);
+    }
+  };
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [account?.id, account?.mode, mode]);
 
   useEffect(() => {
     setOfflineUsername(local?.username || '');
     setOfflineSkinPath(local?.skinPath || '');
   }, [local?.username, local?.skinPath]);
+
+  useEffect(() => {
+    const key = accountsView?.activeKey || '';
+    if (key.startsWith('offline:')) setOfflineEditingId(key.slice('offline:'.length));
+  }, [accountsView?.activeKey]);
 
   useEffect(() => {
     if (!prompt) return undefined;
@@ -113,8 +138,13 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
     setSavingOffline(true);
     setError(null);
     try {
-      await window.sytronic.saveMinecraftOfflineAccount({ username: offlineUsername, skinPath: offlineSkinPath });
+      await window.sytronic.saveMinecraftOfflineAccount({
+        username: offlineUsername,
+        skinPath: offlineSkinPath,
+        id: offlineEditingId || undefined,
+      });
       await app.refresh();
+      await loadAccounts();
       app.toast(t('minecraft.offlineSaved'), offlineUsername.trim(), 'success');
     } catch (caught) {
       setError(app.cleanError(caught));
@@ -122,6 +152,69 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
       setSavingOffline(false);
     }
   };
+
+  const switchAccount = async (key: string) => {
+    if (!key || switchingAccount) return;
+    setSwitchingAccount(true);
+    setError(null);
+    try {
+      await window.sytronic.activateMinecraftAccount(key);
+      await app.refresh();
+      await loadAccounts();
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    } finally {
+      setSwitchingAccount(false);
+    }
+  };
+
+  const removeActiveAccount = async () => {
+    const key = accountsView?.activeKey || '';
+    if (!key.startsWith('offline:') && !key.startsWith('authlib:')) return;
+    setSwitchingAccount(true);
+    setError(null);
+    try {
+      await window.sytronic.removeMinecraftAccount(key);
+      await app.refresh();
+      await loadAccounts();
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    } finally {
+      setSwitchingAccount(false);
+    }
+  };
+
+  const newOfflineAccount = async () => {
+    if (mode !== 'offline') await switchMode('offline');
+    setOfflineEditingId('');
+    setOfflineUsername('');
+    setOfflineSkinPath('');
+    if (error) setError(null);
+  };
+
+  const loginAuthlib = async () => {
+    if (authlibBusy) return;
+    setAuthlibBusy(true);
+    setError(null);
+    try {
+      const result = await window.sytronic.loginMinecraftAuthlib({
+        serverUrl: authlibServer,
+        username: authlibUsername,
+        password: authlibPassword,
+      });
+      setAuthlibPassword('');
+      setShowAuthlib(false);
+      await app.refresh();
+      await loadAccounts();
+      app.toast(t('minecraft.authlibSignedIn'), result.account?.name || authlibUsername, 'success');
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    } finally {
+      setAuthlibBusy(false);
+    }
+  };
+
+  const activeKey = accountsView?.activeKey || (mode === 'online' ? 'microsoft' : '');
 
   return (
     <section className="panel minecraft-account-panel">
@@ -131,7 +224,7 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
             {t('minecraft.accountPanelTitle')}
             {profile.minecraftVersion ? <span className="minecraft-version-tag">{profile.minecraftVersion}</span> : null}
           </h2>
-          <p>{t(mode === 'offline' ? 'minecraft.offlineBody' : 'minecraft.accountBody')}</p>
+          <p>{t(mode === 'offline' ? 'minecraft.offlineBody' : mode === 'authlib' ? 'minecraft.authlibBody' : 'minecraft.accountBody')}</p>
         </div>
         <div className="minecraft-account-actions">
           <div className="segmented minecraft-mode-switch" role="group" aria-label={t('minecraft.modeLabel')}>
@@ -178,8 +271,114 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
               <CheckCircle2 size={15} aria-hidden="true" />
               <strong>{account.name}</strong>
             </span>
+          ) : account && account.mode === 'authlib' ? (
+            <span className="minecraft-account-name">
+              <CheckCircle2 size={15} aria-hidden="true" />
+              <strong>{account.name}</strong>
+              <small>{account.serverName}</small>
+            </span>
           ) : null}
         </div>
+      </div>
+
+      <div className="minecraft-account-manager">
+        <label className="field-label" htmlFor="mc-account-select">{t('minecraft.accountsLabel')}</label>
+        <div className="minecraft-account-row">
+          <select
+            id="mc-account-select"
+            className="text-input"
+            value={activeKey}
+            disabled={switchingAccount || busy || Boolean(prompt)}
+            onChange={(event) => void switchAccount(event.target.value)}
+          >
+            {!accountsView?.accounts.some((item) => item.key === activeKey) ? (
+              <option value={activeKey}>{t('minecraft.noSavedAccount')}</option>
+            ) : null}
+            {(accountsView?.accounts || []).map((item) => (
+              <option key={item.key} value={item.key}>
+                {item.kind === 'online'
+                  ? `${t('minecraft.modeOnline')} · ${item.name}`
+                  : item.kind === 'offline'
+                    ? `${t('minecraft.modeOffline')} · ${item.name}`
+                    : `${item.serverName || t('minecraft.modeAuthlib')} · ${item.name}`}
+              </option>
+            ))}
+          </select>
+          {activeKey.startsWith('offline:') || activeKey.startsWith('authlib:') ? (
+            <button
+              id="mc-account-remove"
+              type="button"
+              className="btn btn-secondary btn-compact"
+              disabled={switchingAccount || busy}
+              onClick={() => void removeActiveAccount()}
+            >
+              {t('minecraft.removeAccount')}
+            </button>
+          ) : null}
+          <button
+            id="mc-add-authlib"
+            type="button"
+            className="btn btn-secondary btn-compact"
+            disabled={switchingAccount || busy || Boolean(prompt)}
+            onClick={() => {
+              setShowAuthlib((value) => !value);
+              if (error) setError(null);
+            }}
+          >
+            {t('minecraft.addAuthlib')}
+          </button>
+        </div>
+        {showAuthlib ? (
+          <div className="minecraft-authlib-form">
+            <div className="minecraft-authlib-fields">
+              <div className="form-field">
+                <label className="field-label" htmlFor="mc-authlib-server">{t('minecraft.authlibServer')}</label>
+                <input
+                  id="mc-authlib-server"
+                  className="text-input"
+                  value={authlibServer}
+                  onChange={(event) => setAuthlibServer(event.target.value)}
+                  placeholder="https://example.com/api/yggdrasil"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="form-field">
+                <label className="field-label" htmlFor="mc-authlib-username">{t('minecraft.authlibUsername')}</label>
+                <input
+                  id="mc-authlib-username"
+                  className="text-input"
+                  value={authlibUsername}
+                  onChange={(event) => setAuthlibUsername(event.target.value)}
+                  autoComplete="username"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="form-field">
+                <label className="field-label" htmlFor="mc-authlib-password">{t('minecraft.authlibPassword')}</label>
+                <input
+                  id="mc-authlib-password"
+                  className="text-input"
+                  type="password"
+                  value={authlibPassword}
+                  onChange={(event) => setAuthlibPassword(event.target.value)}
+                  autoComplete="current-password"
+                />
+              </div>
+            </div>
+            <p className="field-help">{t('minecraft.authlibHelp')}</p>
+            <button
+              id="mc-authlib-login"
+              type="button"
+              className="btn btn-primary btn-compact"
+              disabled={authlibBusy || !authlibServer.trim() || !authlibUsername.trim() || !authlibPassword}
+              onClick={() => void loginAuthlib()}
+            >
+              {authlibBusy ? <Spinner size={13} /> : <LogIn size={14} />}
+              <span>{authlibBusy ? t('minecraft.authlibSigningIn') : t('minecraft.authlibSignIn')}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {mode === 'offline' ? (
@@ -235,6 +434,15 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
             >
               {savingOffline ? <Spinner size={13} /> : <Save size={14} />}
               <span>{t('minecraft.saveOffline')}</span>
+            </button>
+            <button
+              id="mc-new-offline"
+              type="button"
+              className="btn btn-secondary btn-compact"
+              disabled={savingOffline}
+              onClick={() => void newOfflineAccount()}
+            >
+              {t('minecraft.newOffline')}
             </button>
             {account && account.mode === 'offline' ? (
               <span className="minecraft-offline-ready">{t('minecraft.offlineReady', { name: account.name })}</span>

@@ -119,14 +119,33 @@ export interface RuntimeState {
   platform: string;
   systemLanguage: 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
   minecraftAccount: MinecraftAccount | null;
-  minecraftMode: 'online' | 'offline';
+  minecraftMode: MinecraftAccountMode;
   minecraftLocalAccount: MinecraftLocalAccount | null;
 }
 
 export interface MinecraftAccount {
   id: string;
   name: string;
-  mode: 'online' | 'offline';
+  mode: MinecraftAccountMode;
+  serverName?: string;
+  serverUrl?: string;
+}
+
+export type MinecraftAccountMode = 'online' | 'offline' | 'authlib';
+
+export interface MinecraftAccountSummary {
+  key: string;
+  kind: MinecraftAccountMode;
+  name: string;
+  id: string;
+  serverName?: string;
+  serverUrl?: string;
+}
+
+export interface MinecraftAccountsView {
+  accounts: MinecraftAccountSummary[];
+  activeKey: string;
+  mode: MinecraftAccountMode;
 }
 
 export interface MinecraftLocalAccount {
@@ -134,12 +153,12 @@ export interface MinecraftLocalAccount {
   skinPath: string;
 }
 
-export type MinecraftLoaderType = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge';
+export type MinecraftLoaderType = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge' | 'liteloader' | 'optifine';
 
 export interface MinecraftVersionInfo {
   id: string;
   type: string;
-  loader: 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge';
+  loader: 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge' | 'liteloader' | 'optifine';
   inheritsFrom: string | null;
   releaseTime: string | null;
 }
@@ -154,7 +173,7 @@ export interface MinecraftLoginPrompt {
 export interface MinecraftProfileInfo {
   id: string;
   name: string;
-  mode: 'online' | 'offline';
+  mode: MinecraftAccountMode;
   skin: { state: string; url: string; dataUrl: string | null } | null;
 }
 
@@ -259,13 +278,21 @@ export interface SytronicBridge {
   }>;
   onMinecraftDownloadProgress(callback: (progress: MinecraftDownloadProgress) => void): () => void;
   cancelMinecraftDownload(): Promise<boolean>;
+  pauseMinecraftDownload(): Promise<boolean>;
   downloadMatchingJava(input: { gameDir: string; versionId: string }): Promise<{ major: number; javaPath: string }>;
   setMinecraftAccountMode(mode: 'online' | 'offline'): Promise<{ mode: 'online' | 'offline'; account: MinecraftAccount | null }>;
   pickMinecraftSkin(): Promise<string | null>;
-  saveMinecraftOfflineAccount(input: { username: string; skinPath: string }): Promise<{
+  saveMinecraftOfflineAccount(input: { username: string; skinPath: string; id?: string }): Promise<{
     mode: 'online' | 'offline';
     account: MinecraftAccount | null;
     localAccount: MinecraftLocalAccount | null;
+  }>;
+  getMinecraftAccounts(): Promise<MinecraftAccountsView>;
+  activateMinecraftAccount(key: string): Promise<{ mode: MinecraftAccountMode; account: MinecraftAccount | null }>;
+  removeMinecraftAccount(key: string): Promise<{ mode: MinecraftAccountMode; account: MinecraftAccount | null }>;
+  loginMinecraftAuthlib(input: { serverUrl: string; username: string; password: string }): Promise<{
+    mode: MinecraftAccountMode;
+    account: MinecraftAccount | null;
   }>;
 }
 

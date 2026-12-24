@@ -104,6 +104,8 @@ try {
     'Quilt (latest)',
     'Forge (latest)',
     'NeoForge (latest)',
+    'OptiFine (official installer)',
+    'LiteLoader (1.12.2 and supported legacy versions)',
   ]);
   assert.equal(await page.locator('#mc-download-start').isEnabled(), true);
   await page.screenshot({ path: path.join(root, 'artifacts', 'ui-minecraft-download.png') });
@@ -258,6 +260,27 @@ try {
   assert.equal(switchedOnline.runtime.minecraftLocalAccount.username, 'OfflineAlex');
   await page.locator('.minecraft-mode-switch').getByRole('button', { name: 'Offline', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#mc-offline-username')?.value === 'OfflineAlex');
+  await page.locator('.minecraft-offline-ready').filter({ hasText: 'OfflineAlex' }).waitFor({ state: 'visible', timeout: 12_000 });
+
+  // Multiple local accounts, switching accounts, and the third-party authlib form.
+  await page.locator('#mc-add-authlib').click();
+  await page.waitForSelector('#mc-authlib-server', { state: 'visible' });
+  assert.equal(await page.locator('#mc-authlib-password').getAttribute('type'), 'password');
+  await page.locator('#mc-add-authlib').click();
+  await page.locator('#mc-new-offline').click();
+  await page.waitForFunction(() => document.querySelector('#mc-offline-username')?.value === '');
+  await page.locator('#mc-offline-username').fill('OfflineSecond');
+  await page.locator('#mc-offline-skin').fill('');
+  await page.locator('#mc-offline-save').click();
+  await page.waitForFunction(async () => (await window.sytronic.bootstrap()).runtime.minecraftAccount?.name === 'OfflineSecond');
+  const accountsState = await page.evaluate(() => window.sytronic.getMinecraftAccounts());
+  assert.equal(accountsState.accounts.filter((entry) => entry.kind === 'offline').length, 2);
+  const accountOptionTexts = await page.locator('#mc-account-select option').allTextContents();
+  assert.ok(accountOptionTexts.some((text) => text.includes('OfflineAlex')));
+  assert.ok(accountOptionTexts.some((text) => text.includes('OfflineSecond')));
+  const alexAccount = accountsState.accounts.find((entry) => entry.kind === 'offline' && entry.name === 'OfflineAlex');
+  await page.locator('#mc-account-select').selectOption(alexAccount.key);
+  await page.waitForFunction(async () => (await window.sytronic.bootstrap()).runtime.minecraftAccount?.name === 'OfflineAlex');
   await page.locator('.minecraft-offline-ready').filter({ hasText: 'OfflineAlex' }).waitFor({ state: 'visible', timeout: 12_000 });
 
   passed = true;

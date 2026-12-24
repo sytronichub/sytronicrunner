@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
 import { findJavaExecutable, listMinecraftVersions } from './minecraft.js';
 
@@ -35,6 +36,7 @@ function isAllowedMinecraftUrl(raw) {
     host === 'maven.neoforged.net'
     || host === 'api.adoptium.net'
     || host === 'github.com'
+    || host === 'api.github.com'
     || host.endsWith('.githubusercontent.com')
     || host === 'bmclapi2.bangbang93.com'
   );
@@ -72,7 +74,7 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2,
         ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs);
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.5', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.6', Accept: '*/*' },
         redirect: 'follow',
         signal: requestSignal,
       });
@@ -397,7 +399,59 @@ export async function downloadJavaRuntime({ major, dataDir, fetchImpl = globalTh
   return { major: required, javaPath: path.join(target, 'bin', javaName), cached: false };
 }
 
-export const MINECRAFT_LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge'];
+/** Download and cache the official authlib-injector agent used by third-party accounts. */
+export async function ensureAuthlibInjector({ dataDir, fetchImpl = globalThis.fetch } = {}) {
+  const dir = path.join(dataDir, 'authlib-injector');
+  const target = path.join(dir, 'authlib-injector.jar');
+  try {
+    if (fs.existsSync(target)) {
+      const bytes = fs.readFileSync(target);
+      if (bytes.length > 10_000 && bytes[0] === 0x50 && bytes[1] === 0x4b) return target;
+    }
+  } catch {
+    /* download again */
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const urls = [];
+  try {
+    const release = await fetchJson(fetchImpl, 'https://api.github.com/repos/yushijinhun/authlib-injector/releases/latest');
+    const asset = (release.assets || []).find((item) => item?.name?.endsWith('.jar') && item?.browser_download_url);
+    if (asset?.browser_download_url) urls.push(String(asset.browser_download_url));
+  } catch {
+    /* use versioned fallback URLs */
+  }
+  try {
+    const page = (await fetchBytes(fetchImpl, 'https://github.com/yushijinhun/authlib-injector/releases/latest', { timeoutMs: 30_000, retries: 1 })).toString('utf8');
+    const tag = /\/releases\/tag\/(v?[\d.]+)/.exec(page)?.[1];
+    if (tag) {
+      const version = tag.replace(/^v/, '');
+      const url = `https://github.com/yushijinhun/authlib-injector/releases/download/${tag}/authlib-injector-${version}.jar`;
+      if (!urls.includes(url)) urls.push(url);
+    }
+  } catch {
+    /* use static versioned fallback URLs */
+  }
+  for (const version of ['1.2.8', '1.2.7', '1.2.6', '1.2.5', '1.2.4', '1.2.3', '1.2.2']) {
+    const url = `https://github.com/yushijinhun/authlib-injector/releases/download/v${version}/authlib-injector-${version}.jar`;
+    if (!urls.includes(url)) urls.push(url);
+  }
+  let lastError = null;
+  for (const url of urls) {
+    try {
+      const bytes = await fetchBytes(fetchImpl, url, { timeoutMs: 120_000, retries: 0 });
+      if (bytes.length < 10_000 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error('Downloaded authlib-injector is not a JAR.');
+      const partial = `${target}.partial`;
+      fs.writeFileSync(partial, bytes);
+      fs.renameSync(partial, target);
+      return target;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(`Could not download authlib-injector. ${lastError?.message || 'Check your internet connection.'}`);
+}
+
+export const MINECRAFT_LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge', 'liteloader', 'optifine'];
 
 function numericVersionPart(value) {
   return String(value || '')
@@ -583,7 +637,152 @@ async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaP
   return { loader, versionId, loaderVersion: version, baseVersion: gameVersion };
 }
 
-/** Install a Fabric, Quilt, Forge, or NeoForge mod base into an existing .minecraft folder. */
+function runOptiFineHelper(javaExecutable, helperDir, gameDir, installerPath, onProgress) {
+  return new Promise((resolve, reject) => {
+    onProgress?.({ phase: 'installer', current: 0, total: 1, label: 'OptiFine' });
+    let output = '';
+    let child;
+    try {
+      child = spawn(javaExecutable, ['-cp', helperDir, 'SytronicOptiFineHelper', gameDir, installerPath], {
+        cwd: gameDir,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      reject(new Error(`Could not start the OptiFine installer: ${error.message}`));
+      return;
+    }
+    const append = (chunk) => {
+      output = (output + String(chunk)).slice(-8000);
+    };
+    child.stdout?.on('data', append);
+    child.stderr?.on('data', append);
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      reject(new Error('OptiFine installer timed out after 8 minutes.'));
+    }, 8 * 60 * 1000);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(new Error(`Could not start the OptiFine installer: ${error.message}`));
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(output);
+      else reject(new Error(`OptiFine installer failed (exit code ${code ?? signal ?? 'unknown'}). ${output.trim().slice(-700)}`));
+    });
+  });
+}
+
+async function installOptiFine({ gameVersion, gameDir, fetchImpl, javaPath, dataDir, onProgress }) {
+  const baseJson = path.join(gameDir, 'versions', String(gameVersion), `${gameVersion}.json`);
+  if (!fs.existsSync(baseJson)) throw new Error(`Install Minecraft ${gameVersion} before installing OptiFine.`);
+  const entries = await fetchJson(
+    fetchImpl,
+    `https://bmclapi2.bangbang93.com/optifine/${encodeURIComponent(gameVersion)}`,
+  );
+  const all = Array.isArray(entries) ? entries.filter((entry) => entry?.filename && entry?.type && entry?.patch) : [];
+  if (all.length === 0) throw new Error(`OptiFine does not offer a build for Minecraft ${gameVersion}.`);
+  const stable = all.filter((entry) => !/^preview_/i.test(String(entry.filename)) && !/preview/i.test(String(entry.patch)));
+  const candidates = (stable.length > 0 ? stable : all)
+    .slice()
+    .sort((a, b) => String(a.filename).localeCompare(String(b.filename), undefined, { numeric: true }));
+  const selected = candidates[candidates.length - 1];
+  const root = dataDir || path.join(gameDir, 'libraries', '.sytronic-installers');
+  const installerDir = path.join(root, 'optifine-installer');
+  const installerPath = path.join(installerDir, String(selected.filename));
+  onProgress?.({ phase: 'loader-download', current: 0, total: 1, label: 'OptiFine' });
+  await writeFileVerified({
+    fetchImpl,
+    url: `https://bmclapi2.bangbang93.com/optifine/${encodeURIComponent(gameVersion)}/${encodeURIComponent(selected.type)}/${encodeURIComponent(selected.patch)}`,
+    dest: installerPath,
+    label: 'OptiFine installer',
+  });
+  onProgress?.({ phase: 'loader-download', current: 1, total: 1, label: 'OptiFine' });
+  const helperDir = path.join(root, 'optifine-helper');
+  fs.mkdirSync(helperDir, { recursive: true });
+  const helperSource = fileURLToPath(new URL('../../resources/optifine-helper/SytronicOptiFineHelper.class', import.meta.url));
+  if (!fs.existsSync(helperSource)) throw new Error('The bundled OptiFine installer helper is missing.');
+  fs.copyFileSync(helperSource, path.join(helperDir, 'SytronicOptiFineHelper.class'));
+  const javaExecutable = resolveConsoleJava(javaPath, gameDir);
+  await runOptiFineHelper(javaExecutable, helperDir, gameDir, installerPath, onProgress);
+  const versions = listMinecraftVersions(gameDir)
+    .filter((version) => version.loader === 'optifine' && version.inheritsFrom === String(gameVersion))
+    .map((version) => ({
+      id: version.id,
+      mtime: fs.statSync(path.join(gameDir, 'versions', version.id, `${version.id}.json`)).mtimeMs,
+    }))
+    .sort((a, b) => b.mtime - a.mtime);
+  if (!versions[0]) throw new Error('OptiFine finished but no installed OptiFine version was found.');
+  return { loader: 'optifine', versionId: versions[0].id, loaderVersion: String(selected.filename), baseVersion: String(gameVersion) };
+}
+
+async function installLiteLoader({ gameVersion, gameDir, fetchImpl, onProgress }) {
+  const baseJsonPath = path.join(gameDir, 'versions', String(gameVersion), `${gameVersion}.json`);
+  if (!fs.existsSync(baseJsonPath)) throw new Error(`Install Minecraft ${gameVersion} before installing LiteLoader.`);
+  const base = JSON.parse(fs.readFileSync(baseJsonPath, 'utf8'));
+  if (!base.minecraftArguments) throw new Error('LiteLoader is only available for legacy Minecraft versions that use minecraftArguments.');
+  const data = await fetchJson(
+    fetchImpl,
+    `https://bmclapi2.bangbang93.com/liteloader/list?mcversion=${encodeURIComponent(gameVersion)}`,
+  );
+  const entry = Array.isArray(data) ? data[0] : data;
+  if (!entry?.build?.version || String(entry.mcversion) !== String(gameVersion)) {
+    throw new Error(`LiteLoader does not offer a build for Minecraft ${gameVersion}.`);
+  }
+  const build = entry.build;
+  const version = String(build.version);
+  const tweakClass = String(build.tweakClass || 'com.mumfrey.liteloader.launch.LiteLoaderTweaker');
+  const libraryRelative = `com/mumfrey/liteloader/${version}/${build.file || `liteloader-${version}.jar`}`;
+  const libraries = [
+    { name: `com.mumfrey:liteloader:${version}`, downloads: { artifact: { path: libraryRelative } } },
+  ];
+  onProgress?.({ phase: 'loader-download', current: 0, total: 1, label: 'LiteLoader' });
+  await writeFileVerified({
+    fetchImpl,
+    url: `https://bmclapi2.bangbang93.com/liteloader/download?version=${encodeURIComponent(version)}`,
+    dest: path.join(gameDir, 'libraries', ...libraryRelative.split('/')),
+    label: 'LiteLoader',
+  });
+  for (const library of Array.isArray(build.libraries) ? build.libraries : []) {
+    const relative = mavenPath(library?.name);
+    if (!relative) continue;
+    const destination = path.join(gameDir, 'libraries', relative);
+    if (!fs.existsSync(destination)) {
+      await writeFileVerified({
+        fetchImpl,
+        url: `https://bmclapi2.bangbang93.com/maven/${relative.split(path.sep).join('/')}`,
+        dest: destination,
+        label: library.name,
+      });
+    }
+    libraries.push({
+      name: String(library.name),
+      downloads: { artifact: { path: relative.split(path.sep).join('/') } },
+    });
+  }
+  onProgress?.({ phase: 'loader-download', current: 1, total: 1, label: 'LiteLoader' });
+  const versionId = `${gameVersion}-LiteLoader${version}`;
+  const versionJson = {
+    id: versionId,
+    inheritsFrom: String(gameVersion),
+    type: base.type || 'release',
+    time: new Date().toISOString(),
+    releaseTime: base.releaseTime || new Date().toISOString(),
+    mainClass: 'net.minecraft.launchwrapper.Launch',
+    minecraftArguments: `${base.minecraftArguments}${base.minecraftArguments.includes('--tweakClass') ? '' : ` --tweakClass ${tweakClass}`}`,
+    libraries,
+  };
+  const versionDir = path.join(gameDir, 'versions', versionId);
+  fs.mkdirSync(versionDir, { recursive: true });
+  fs.writeFileSync(path.join(versionDir, `${versionId}.json`), JSON.stringify(versionJson, null, 2), 'utf8');
+  return { loader: 'liteloader', versionId, loaderVersion: version, baseVersion: String(gameVersion) };
+}
+
+/** Install a Fabric, Quilt, Forge, NeoForge, or LiteLoader mod base into an existing .minecraft folder. */
 export async function installMinecraftLoader({
   loader,
   gameVersion,
@@ -591,8 +790,9 @@ export async function installMinecraftLoader({
   fetchImpl = globalThis.fetch,
   javaPath = '',
   onProgress = null,
+  dataDir = '',
 } = {}) {
-  if (!MINECRAFT_LOADERS.includes(loader) || loader === 'vanilla') throw new Error('Choose Fabric, Quilt, Forge, or NeoForge as the mod base.');
+  if (!MINECRAFT_LOADERS.includes(loader) || loader === 'vanilla') throw new Error('Choose Fabric, Quilt, Forge, NeoForge, or LiteLoader as the mod base.');
   if (!gameVersion) throw new Error('Choose a Minecraft version for the mod base.');
   const root = path.resolve(String(gameDir || ''));
   if (!gameDir || !path.isAbsolute(String(gameDir))) throw new Error('Choose a Minecraft folder first.');
@@ -600,6 +800,12 @@ export async function installMinecraftLoader({
   if (!fs.existsSync(baseJson)) throw new Error(`Install Minecraft ${gameVersion} before installing ${loader}.`);
   if (loader === 'fabric' || loader === 'quilt') {
     return installFabricOrQuilt({ loader, gameVersion, gameDir: root, fetchImpl, onProgress });
+  }
+  if (loader === 'liteloader') {
+    return installLiteLoader({ gameVersion, gameDir: root, fetchImpl, onProgress });
+  }
+  if (loader === 'optifine') {
+    return installOptiFine({ gameVersion, gameDir: root, fetchImpl, javaPath, dataDir, onProgress });
   }
   return installForgeLike({ loader, gameVersion, gameDir: root, fetchImpl, javaPath, onProgress });
 }

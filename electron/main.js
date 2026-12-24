@@ -15,7 +15,7 @@ import {
 } from './core/update-installer.js';
 import { isMinecraftProfile, listMinecraftVersions, requiredJavaMajorForVersion } from './core/minecraft.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
-import { downloadJavaRuntime, downloadMinecraftVersion, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
+import { downloadJavaRuntime, downloadMinecraftVersion, ensureAuthlibInjector, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -357,6 +357,7 @@ function registerIpc() {
   let activeUpdateControl = null;
   let minecraftLoginPrompt = null;
   let minecraftDownloadAbort = null;
+  let minecraftDownloadAbortReason = null;
   handle('bootstrap', () => service.snapshot());
 
   handle('dialog:pick-executable', async (options = {}) => {
@@ -425,6 +426,7 @@ function registerIpc() {
     if (minecraftDownloadAbort) throw new Error('A Minecraft download is already in progress.');
     const controller = new AbortController();
     minecraftDownloadAbort = controller;
+    minecraftDownloadAbortReason = null;
     let lastSent = 0;
     const sendProgress = (progress) => {
       const now = Date.now();
@@ -445,6 +447,7 @@ function registerIpc() {
           gameDir: result.gameDir,
           javaPath: String(input.javaPath || ''),
           onProgress: sendProgress,
+          dataDir,
         });
       }
       return {
@@ -454,15 +457,26 @@ function registerIpc() {
         loaderVersion: installedLoader?.loaderVersion || '',
       };
     } catch (error) {
-      if (controller.signal.aborted) throw new Error('Minecraft download cancelled.');
+      if (controller.signal.aborted) {
+        throw new Error(minecraftDownloadAbortReason === 'pause' ? 'Minecraft download paused.' : 'Minecraft download cancelled.');
+      }
       throw error;
     } finally {
       if (minecraftDownloadAbort === controller) minecraftDownloadAbort = null;
+      if (minecraftDownloadAbort === null) minecraftDownloadAbortReason = null;
     }
   });
 
   handle('minecraft:download-cancel', () => {
     if (!minecraftDownloadAbort) return false;
+    minecraftDownloadAbortReason = 'cancel';
+    minecraftDownloadAbort.abort();
+    return true;
+  });
+
+  handle('minecraft:pause-download', () => {
+    if (!minecraftDownloadAbort) return false;
+    minecraftDownloadAbortReason = 'pause';
     minecraftDownloadAbort.abort();
     return true;
   });
@@ -548,6 +562,35 @@ function registerIpc() {
     return result;
   });
 
+  handle('minecraft:accounts', () => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    return minecraftAuth.getAccountsView();
+  });
+
+  handle('minecraft:activate-account', (key) => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const result = minecraftAuth.activateAccount(key);
+    syncMinecraftAuthState();
+    service.emitChanged();
+    return { mode: result.mode, account: result.account };
+  });
+
+  handle('minecraft:remove-account', (key) => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const result = minecraftAuth.removeAccount(key);
+    syncMinecraftAuthState();
+    service.emitChanged();
+    return { mode: result.mode, account: result.account };
+  });
+
+  handle('minecraft:login-authlib', async (input) => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const result = await minecraftAuth.loginAuthlib(input || {});
+    syncMinecraftAuthState();
+    service.emitChanged();
+    return { mode: result.mode, account: result.account };
+  });
+
   handle('dialog:pick-minecraft-skin', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Choose a Minecraft skin PNG',
@@ -568,6 +611,11 @@ function registerIpc() {
         mode: 'offline',
         skin: local.skinDataUrl ? { state: 'LOCAL', url: '', dataUrl: local.skinDataUrl } : null,
       };
+    }
+    if (minecraftAuth.getMode() === 'authlib') {
+      const account = minecraftAuth.getAccount();
+      if (!account) throw new Error('Sign in to a third-party account first.');
+      return { id: account.id, name: account.name, mode: 'authlib', skin: null };
     }
     const info = await minecraftAuth.getProfileInfo();
     const skin = info.skins.find((item) => item.state === 'ACTIVE') || info.skins[0] || null;
@@ -626,6 +674,7 @@ function registerIpc() {
     if (isMinecraftProfile(profile)) {
       if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
       const session = await minecraftAuth.ensureSession();
+      if (minecraftAuth.getMode() === 'authlib') session.authlibJar = await ensureAuthlibInjector({ dataDir });
       syncMinecraftAuthState();
       return service.launchProfile(profileId, { ...(options || {}), minecraftSession: session });
     }

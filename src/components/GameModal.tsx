@@ -122,6 +122,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [downloadingJava, setDownloadingJava] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<MinecraftDownloadProgress | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadPaused, setDownloadPaused] = useState(false);
   const isSample = profile?.presetId === 'sample';
   const isMinecraft = form.presetId === 'minecraft';
 
@@ -195,6 +196,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const downloadMinecraft = async () => {
     const targetDir = minecraftTargetDir(downloadRootDir);
     if (downloading || !downloadVersionId || !targetDir) return;
+    setDownloadPaused(false);
     setDownloading(true);
     setDownloadError(null);
     setDownloadProgress(null);
@@ -220,7 +222,13 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         'success',
       );
     } catch (caught) {
-      setDownloadError(app.cleanError(caught));
+      const message = app.cleanError(caught);
+      if (/Minecraft download paused/i.test(message)) {
+        setDownloadPaused(true);
+        setDownloadError(null);
+      } else {
+        setDownloadError(message);
+      }
     } finally {
       setDownloading(false);
     }
@@ -244,10 +252,23 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   };
 
   const cancelMinecraftDownload = async () => {
+    if (downloadPaused) {
+      setDownloadPaused(false);
+      setDownloadProgress(null);
+      return;
+    }
     try {
       await window.sytronic.cancelMinecraftDownload();
     } catch {
       /* the download promise still settles and reports its own error */
+    }
+  };
+
+  const pauseMinecraftDownload = async () => {
+    try {
+      await window.sytronic.pauseMinecraftDownload();
+    } catch {
+      /* the active promise reports its own result */
     }
   };
 
@@ -780,6 +801,8 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                           <option value="quilt">{t('minecraft.loaderQuilt')}</option>
                           <option value="forge">{t('minecraft.loaderForge')}</option>
                           <option value="neoforge">{t('minecraft.loaderNeoForge')}</option>
+                          <option value="optifine">{t('minecraft.loaderOptiFine')}</option>
+                          <option value="liteloader">{t('minecraft.loaderLiteLoader')}</option>
                         </select>
                         <p className="field-help">{t('minecraft.loaderHelp')}</p>
                       </div>
@@ -788,7 +811,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                           id="mc-download-start"
                           type="button"
                           className="btn btn-primary btn-compact"
-                          disabled={downloading || !downloadVersionId || !downloadTargetDir}
+                          disabled={downloading || downloadPaused || !downloadVersionId || !downloadTargetDir}
                           onClick={() => void downloadMinecraft()}
                         >
                           {downloading ? <Spinner size={13} /> : null}
@@ -801,17 +824,41 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                         ) : null}
                         {downloading ? (
                           <button
-                            id="mc-download-cancel"
+                            id="mc-download-pause"
                             type="button"
                             className="btn btn-secondary btn-compact"
                             disabled={!downloadCancelable}
+                            onClick={() => void pauseMinecraftDownload()}
+                          >
+                            {t('minecraft.downloadPause')}
+                          </button>
+                        ) : null}
+                        {downloadPaused ? (
+                          <button
+                            id="mc-download-resume"
+                            type="button"
+                            className="btn btn-primary btn-compact"
+                            onClick={() => void downloadMinecraft()}
+                          >
+                            {t('minecraft.downloadResume')}
+                          </button>
+                        ) : null}
+                        {downloading || downloadPaused ? (
+                          <button
+                            id="mc-download-cancel"
+                            type="button"
+                            className="btn btn-secondary btn-compact"
+                            disabled={downloading && !downloadCancelable}
                             onClick={() => void cancelMinecraftDownload()}
                           >
                             {t('minecraft.downloadCancel')}
                           </button>
                         ) : null}
                       </div>
-                      {downloading ? (
+                      {downloadPaused ? (
+                        <p className="field-help minecraft-download-status">{t('minecraft.downloadPaused')}</p>
+                      ) : null}
+                      {downloading || downloadPaused ? (
                         <div
                           className="update-progress minecraft-download-progress"
                           role="progressbar"

@@ -3394,6 +3394,59 @@ code {
   color: #4e6b50;
 }
 
+.minecraft-account-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.minecraft-account-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.minecraft-account-row select {
+  flex: 1 1 280px;
+}
+
+.minecraft-account-name small {
+  font-size: 10px;
+  color: #7c857d;
+}
+
+.minecraft-authlib-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafaf7;
+}
+
+.minecraft-authlib-form .field-help {
+  margin: 0;
+}
+
+.minecraft-authlib-fields {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr 0.8fr;
+  gap: 10px;
+  align-items: end;
+}
+
+.minecraft-authlib-fields .form-field {
+  margin: 0;
+}
+
+.minecraft-authlib-form > .btn {
+  align-self: flex-start;
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;
@@ -3413,6 +3466,10 @@ code {
 
 @media (max-width: 760px) {
   .minecraft-offline-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .minecraft-authlib-fields {
     grid-template-columns: 1fr;
   }
 }
