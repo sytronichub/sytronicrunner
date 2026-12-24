@@ -1,0 +1,248 @@
+# Sytronic Runner
+
+A minimal, **local-first** mod launcher for anime games on Windows.
+
+Sytronic Runner brings game profiles, a per-profile mod library, and launch-time mod staging into one desktop app. It has no online Workshop, resource catalog, feeds, download manager, or account system. The only content it imports is a folder or `.zip` archive you choose on this PC.
+
+Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronicrunner) · Releases: [latest version](https://github.com/sytronichub/sytronicrunner/releases/latest)
+
+> **Sample content:** The first launch includes a clearly labelled sample profile called **Starlit Echo** with six sample library entries and a harmless bundled demo executable. It is there to show the profile, import, library, and launch flows safely. Real mods are folders in the 3DMigoto style, with `mod.ini` at the root.
+
+![Sytronic Runner overview](docs/screenshots/overview.png)
+
+## What it does
+
+- **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves. Every new profile also records whether it is the **China edition** or **International edition**; the choice is shown beside the loader family.
+- **User-chosen paths:** point a profile at its executable, a 3DMigoto loader folder, or an XXMI / custom launcher executable. Paths can be typed or picked with the native folder picker.
+- **Game images:** known presets (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves) use bundled storefront game icons. For other games, adding or updating a profile extracts the icon embedded in its game `.exe` and uses it in the sidebar and launch panel. If neither is available, the generated geometric tile remains as a fallback.
+- **Local imports only:** import a mod folder or a `.zip` archive from this PC. A parent folder containing several mod folders also works, as does a zip pack of mod folders. Nothing is fetched from the web.
+- **Per-profile mod library:** arm or disarm entries, inspect details, filter, search, and remove entries. Imports are copied into the app's own library first. MODs have no thumbnails or generated artwork; the library is deliberately text-first. Author and version are read from `mod.ini` and shown only when the MOD actually provides them — no placeholder author or default version is invented.
+- **Launch-time staging:** armed mods are linked into the loader's `Mods` folder before launch and removed from staging when disarmed. Existing user mods in that folder are never touched.
+- **3DMigoto configuration:** optionally points `d3dx.ini` at the profile executable and enables `include_recursive = Mods`. The original file is backed up once as `d3dx.ini.sytronic-orig`.
+- **Local receipts:** activity history, storage shortcuts, and a clear safety notice.
+- **System tray:** Sytronic Runner starts with a tray icon. Its right-click menu has **Open Sytronic Runner Window** and **Exit**.
+- **Close prompt:** by default, closing the window asks whether to **Minimize to tray** or **Exit application**, with a **Remember this choice** checkbox. **Settings → When closing the window** can also set **Ask every time**, **Minimize to tray**, or **Exit application** directly.
+- **Five languages:** English, 简体中文, 繁體中文, 日本語, and 한국어. Sytronic Runner follows the Windows display language automatically by default; unsupported languages fall back to English. **Settings → Language** lets you override it at any time.
+- **Optional update check:** **Settings → Updates** asks GitHub Releases for the latest public version of this repository, compares it with the installed version, and links to the release page. Nothing is downloaded or installed automatically.
+- **Local-first:** no remote mod discovery, no telemetry, and no background network checks.
+
+## Quick start
+
+### Portable build
+
+1. Download `Sytronic-Runner-0.4.1-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+2. Run `Sytronic Runner.exe`.
+3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
+
+The portable build keeps its workspace in a `data` folder beside `Sytronic Runner.exe`, so keep the app in a writable location. Set `SYTRONIC_DATA_DIR` before starting to use another folder; **Settings → Open data folder** shows the current one. If a workspace from an older AppData-based build exists and the portable `data` folder has none yet, its profiles and local mods are copied over on first launch.
+
+If no tray icon appears on a locked-down Windows setup, copy the whole app folder to the system drive first — for example `%LOCALAPPDATA%\Programs\Sytronic Runner` — and launch it from there. Some Windows configurations refuse notification-area registration for executables launched from a secondary drive. No reinstall is needed; the portable `data` folder travels with the app.
+
+By default the window close button opens a prompt with **Minimize to tray**, **Exit application**, and **Remember this choice**. Without the checkbox the prompt appears again next time. If you remember the choice, or pick a direct behavior in **Settings → When closing the window**, later closes use that behavior silently. The tray menu always has **Open Sytronic Runner Window** and **Exit**.
+
+Requirements: Windows 10 or 11, x64. The build is unsigned, so Windows SmartScreen may warn about an unknown publisher. The source is in this repository and the portable archive contains the packaged Electron app.
+
+### From source
+
+Requires Node.js 22.12 or newer.
+
+```powershell
+npm install
+npm run build:artifacts   # app icon, demo executable, icon-extraction helper
+npm run build             # renderer (dist/)
+npm run dev               # Vite + Electron
+```
+
+If Electron cannot start because the host session forbids its sandbox, set `SYTRONIC_NO_SANDBOX=1` for local development only. Do not ship a build that needs that.
+
+Other useful commands:
+
+```powershell
+npm test                  # backend, i18n, and update-check unit tests
+npm run test:ui           # real Electron UI smoke test (needs a desktop session)
+npm run test:tray         # tray icon, close prompt, Remember choice, silent tray/exit
+npm run test:i18n         # system-language detection + manual switching in the UI
+npm run test:update-ui    # updates panel: available release, up-to-date, release link, failure
+npm run test:all          # all five test groups
+npm run typecheck
+npm run package           # portable folder + zip in release/
+npm run docs:screenshots  # refresh docs/screenshots from the packaged app
+```
+
+`npm run test:ui`, `npm run test:tray`, `npm run test:i18n`, and `npm run test:update-ui` use fresh temporary data folders and remove them after passing. To run the same smoke tests against the packaged executable:
+
+```powershell
+$env:SYTRONIC_UI_EXE = "$PWD\release\Sytronic Runner-win32-x64\Sytronic Runner.exe"
+npm run test:ui
+npm run test:tray
+npm run test:i18n
+npm run test:update-ui
+```
+
+The UI smoke runs with Chromium's `--no-sandbox` flag because it is an automated test harness. Normal app use does not pass that flag.
+
+## Using a real game
+
+### 1. Add a game profile
+
+Choose **Add a game** and fill in:
+
+| Field | What it means |
+| --- | --- |
+| **Profile name** | A label just for your workspace. |
+| **Game executable** | The game `.exe` you normally start. This is also what 3DMigoto's loader targets. |
+| **3DMigoto loader** | The folder containing `3DMigoto Loader.exe` and `d3dx.ini`. Sytronic Runner finds the loader executable in that folder and uses `Mods` beside it. |
+| **XXMI / custom launcher** | A launcher executable, optional arguments, and the folder that launcher reads mods from. For example, an XXMI setup reads the per-game model importer's `Mods` folder. |
+
+For XXMI, check the command-line flags supported by your installed version. The form's placeholder (`--nogui --xxmi GIMI`) is an example, not a guarantee for every build. Sytronic Runner passes the arguments to the configured launcher without a shell.
+
+When you save a profile, Sytronic Runner chooses its game image in this order: a bundled icon for one of the four preset games, then the icon embedded in the selected game executable, then a generated geometric tile with the game's initial. Updating the profile's game executable refreshes the extracted executable icon. The bundled preset images and their sources are listed in `resources/preset-icons/README.md`.
+
+Sytronic Runner does not download games, loader binaries, mods, or private-server software. Install those yourself from sources you choose.
+
+### 2. Import mods from this PC
+
+Open **Library → Add mods** and pick one of:
+
+- **Import a folder:** a folder with `mod.ini` at its root. A parent folder containing several such folders also works.
+- **Import a .zip archive:** one mod at its root, a single wrapped folder, or a pack of mod folders (each with `mod.ini`).
+
+Imported entries start **unarmed**. Arm the switches for the mods you want on the next launch. Click a row to see details, storage information, and removal.
+
+Other archive formats (7z, rar, etc.) are not extracted by the app. Extract them first, then import the resulting folder or zip. Nothing is downloaded or uploaded during import.
+
+### 3. Launch
+
+The **Launch game** button on Overview:
+
+1. Checks the game and launcher paths.
+2. For a 3DMigoto profile with **Configure 3DMigoto automatically** enabled, updates `target` and `launch` under `[Loader]` and makes sure `include_recursive = Mods` is active under `[Include]`. The first edit leaves a `.sytronic-orig` backup beside `d3dx.ini`.
+3. Creates a directory junction (or symlink on non-Windows) from each armed library entry into the configured Mods folder. If linking is unavailable, it falls back to a copy. Sytronic-managed names start with `syt_`.
+4. Starts the configured launcher. The session is marked running until that launcher process exits.
+
+Only Sytronic-managed entries recorded in `deploy/<profile>.json` are cleaned up on the next staging pass. User-created mods in `Mods` are left alone. The game executable is never patched. If a launcher hands off to another process and exits immediately, the session is considered closed; this is noted in **Settings → Launch behavior**.
+
+While a profile is running, its profile and mod controls are locked. Close the game first if you need to change them.
+
+## Languages
+
+- English (default fallback), 简体中文, 繁體中文, 日本語, and 한국어.
+- New workspaces start on **System default**. Sytronic Runner reads the Windows display language at startup: `zh-CN` / `zh-Hans` / `zh-SG` map to Simplified Chinese, `zh-TW` / `zh-HK` / `zh-Hant` to Traditional Chinese, and `ja` / `ko` to Japanese and Korean. Anything else falls back to English.
+- **Settings → Language** offers System default plus every supported language. The change applies immediately to pages, dialogs, the close prompt, and the tray menu. A manual choice is saved in the workspace.
+- Older workspaces from before the language option are migrated to System default, so the UI switches to the system language after upgrading.
+
+## Updates
+
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.4.1` matches the `v0.4.1` release tag.
+- **Settings → Updates → Check for updates** reads the latest public release metadata from `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest` in the Electron main process and compares it numerically with the installed version.
+- When a newer release exists, the panel shows its version and publication date, plus **Open release on GitHub**. Only release URLs under `https://github.com/sytronichub/sytronicrunner/releases` are opened. The release page is the only place a download happens; the app never downloads or runs an installer itself.
+- Checking is manual. The app makes no network request for updates at startup or in the background. Pressing the button sends no profile, MOD, or machine data — just a normal GitHub API request with the app version in its User-Agent.
+- GitHub API failures (offline, rate limit, no stable release yet) are shown inline in Settings and never block the rest of the app.
+
+## Local-first by design
+
+This version intentionally has no online mod resource feature:
+
+- No Workshop page, resource catalog, feed URL, source management, or download queue.
+- No remote mod download, checksum-receipt, or remote-install code in the Electron main process or preload API.
+- The only optional outbound request is the GitHub release check described above. It runs only after you press **Check for updates** in Settings; there is no telemetry and no background update timer.
+- No bundled downloadable asset archives. The only bundled files are the sample workspace data, the harmless demo executable, icons, and application source.
+- The renderer's CSP does not allow connecting to remote origins. Release metadata and opening the validated GitHub release link are handled by the main process.
+
+Upgrading an older workspace is automatic. Profiles and locally stored mods are kept. Old download records, feed sources, and download/catalog activity entries are removed; old download metadata never returns. Version 3 added the language setting and the three-way close behavior. Version 4 (the current schema) adds a China / International edition to every real game profile and removes placeholder author and version values from older local MOD imports. An old workspace that only had the old default close behavior starts with **Ask every time** and the system language. Cached archive files that may already exist in a legacy `downloads` folder are not silently deleted; you can remove that folder yourself if you no longer need it.
+
+## Where things live
+
+The default data folder is `data` beside the executable for the portable build (`.data` in a source checkout), or the directory in `SYTRONIC_DATA_DIR`.
+
+| Path | Contents |
+| --- | --- |
+| `workspace.json` | Profiles (including edition), library metadata, activity, and settings (schema version 4). |
+| `library/<profileId>/<modId>/` | App-owned copy of each locally imported mod. |
+| `deploy/<profileId>.json` | Managed staging record used to clean up safely. |
+| `icons/<profileId>.png` | Icon extracted from the profile's game executable. |
+| `tools/SytronicIconExtractor.exe` | Runtime copy of the bundled icon helper (Windows). |
+| `runtime/tray.ico` (`.png` on non-Windows) | Runtime copy of the tray icon so Electron can load it outside the asar archive. |
+| `demo-game/` | Copy of the harmless sample executable and its `Mods` folder, created at first run. |
+
+No telemetry is sent. Sytronic Runner has no built-in facility to download, publish, or install remote content; the manual update check only reads public release metadata from GitHub.
+
+## Safety and limitations
+
+- **Use mods at your own risk.** Visual mods can still conflict with a game's terms of service and may be detected by anti-cheat, even if they do not change gameplay. Use them only on accounts and in modes where you accept that risk.
+- Sytronic Runner does not bypass anti-cheat, modify game binaries, unlock in-game content, or proxy game traffic to private servers. It is a mod launcher, not a private-server client or a cheat tool.
+- This version imports 3DMigoto-style folders (a folder with `mod.ini` at its root) from directories or `.zip` files. It does not manage arbitrary package formats.
+- Launch session state follows the launcher process that Sytronic Runner starts. It does not inspect or inject into the game process.
+- The app is Windows-focused (junctions, `.exe` pickers, Windows-style paths). The core modules use cross-platform fallbacks but only Windows is tested and packaged.
+- The UI ships in English, Simplified Chinese, Traditional Chinese, Japanese, and Korean. Unsupported system languages use English.
+- Sytronic Runner is not affiliated with HoYoverse, Kuro Games, Papergames, the Cultivation project, XXMI, 3DMigoto, or any game publisher. Game names are used only to label presets. The bundled preset icons are official storefront artwork used only to identify those games and remain the property of their rights holders; see `resources/preset-icons/README.md` for sources. Other artwork and demo assets are original to this project. Third-party mods and loaders remain under their own licenses.
+
+## Design notes
+
+Cultivation's launch-first workflow was the main reference point: keep configuration in one place, make launching the obvious action, and let mods live beside the profile they belong to. Sytronic Runner is an independent codebase. It does not include Cultivation's private-server proxying, game-client patching, or its UI assets.
+
+The interface deliberately stays close to a desktop utility: a narrow profile sidebar, compact tables, neutral surfaces, one orange action colour, and no MOD thumbnails at all. Game images are either the recognized game's official storefront icon or the icon read from the executable you selected. Online discovery was removed on purpose to keep the tool focused on local files and launching.
+
+References:
+
+- [Grasscutters/Cultivation](https://github.com/Grasscutters/Cultivation)
+- [3DMigoto](https://github.com/bo3b/3Dmigoto)
+- [XXMI Launcher](https://github.com/SpectrumQT/XXMI-Launcher)
+
+## Project layout
+
+```text
+electron/
+  main.js                 Electron lifecycle, tray, game-icon extraction, dialogs, IPC, broadcasts
+  preload.cjs             Narrow contextBridge API (window.sytronic)
+  core/
+    services.js           Profiles, local imports, toggles, launch pipeline
+    deploy.js             Managed staging and d3dx.ini updates
+    archive.js            Safe zip/folder reading and mod unit detection
+    profiles.js           Profile validation and loader resolution
+    store.js / seeds.js   Versioned workspace persistence and first-run samples
+    updates.js            GitHub release metadata check and release-link validation
+resources/
+  demo-game/              Tiny C# demo launcher (6 second session)
+  preset-icons/           Game icons for the four known presets (+ source notes)
+  seed/seed.json          Six sample library entries
+  tools/                  Windows icon-extraction helper (source + compiled exe)
+  icon.ico / icon.png     Original app icon
+shared/
+  i18n.js                 English, 简体中文, 繁體中文, 日本語, 한국어 strings + locale helpers
+src/
+  App.tsx, pages/         React UI (Overview, Library, Activity, Settings)
+  components/             Sidebar, dialogs, close prompt, drawer, icon components
+  styles.css              Neutral desktop utility styling
+scripts/
+  build-demo.mjs          Compiles the harmless demo launcher with csc.exe
+  build-icon-helper.mjs   Compiles the game-icon extraction helper with csc.exe
+  build-icon.mjs          Renders the app icon as PNG and ICO
+  check-i18n.mjs          Verifies every used key exists in all five dictionaries
+  dev.mjs                 Vite dev server + Electron
+  package.mjs             Electron Packager build + portable zip
+  capture-docs.mjs        Documentation screenshots
+tests/
+  backend.test.mjs        12 unit/integration tests
+  i18n.test.mjs           4 language, fallback, and dictionary completeness tests
+  updates.test.mjs        5 version-comparison, release-feed, error, and URL-safety tests
+  ui-smoke.mjs            Real Electron end-to-end local-only test
+  tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
+  i18n-ui-smoke.mjs       System language detection + manual switching through all five languages
+  update-ui-smoke.mjs     Updates panel against a local fake GitHub feed
+```
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Library](docs/screenshots/library.png) | ![Add mods](docs/screenshots/add-mods.png) |
+| **Library:** one row per mod, switches arm entries for the next launch. | **Add mods:** imports only from a local folder or `.zip`. |
+| ![Add a game](docs/screenshots/add-game.png) | ![Settings](docs/screenshots/settings.png) |
+| **Add a game:** presets fill labels and loader family; pick China or International edition and your own paths. | **Settings:** storage, language, close behavior, launch behavior, updates, and safety notes. |
+| ![Close prompt](docs/screenshots/close-prompt.png) | ![Simplified Chinese settings](docs/screenshots/zh-CN-settings.png) |
+| **Close prompt:** choose tray or exit, with an optional Remember this choice. | **简体中文:** the UI follows a Chinese system language automatically. |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

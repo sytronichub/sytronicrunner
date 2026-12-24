@@ -1,0 +1,413 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import {
+  analyzeEntries,
+  parseModIni,
+  readFolderEntries,
+  readZipEntries,
+  splitModUnits,
+  writeEntries,
+} from './archive.js';
+import { buildProfileRecord } from './profiles.js';
+import { clearManagedDeployment, patchD3dxIni, readDeployment, stageMods } from './deploy.js';
+import { PRESETS } from './presets.js';
+import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
+import {
+  clampText,
+  exists,
+  formatDuration,
+  makeId,
+  splitArgs,
+} from './util.js';
+
+export class RunnerService extends EventEmitter {
+  constructor({ store, dataDir, resourcesDir, version = '0.4.1', systemLanguage = 'en' }) {
+    super();
+    this.store = store;
+    this.dataDir = dataDir;
+    this.resourcesDir = resourcesDir;
+    this.version = version;
+    this.systemLanguage = normalizeLanguage(systemLanguage);
+    this.running = new Map();
+    this.presetIcons = new Map();
+    for (const preset of PRESETS) {
+      try {
+        const bytes = fs.readFileSync(path.join(this.resourcesDir, 'preset-icons', `${preset.id}.png`));
+        if (bytes.length <= 512 * 1024) {
+          this.presetIcons.set(preset.id, `data:image/png;base64,${bytes.toString('base64')}`);
+        }
+      } catch {
+        // A missing bundled icon simply falls back to the game executable icon
+        // or the generated geometric tile.
+      }
+    }
+  }
+
+  snapshot() {
+    return {
+      workspace: this.workspaceForRenderer(),
+      presets: PRESETS.map((preset) => ({
+        ...preset,
+        iconDataUrl: this.presetIcons.get(preset.id) || null,
+      })),
+      runtime: {
+        runningProfileIds: [...this.running.keys()],
+        dataDir: this.dataDir,
+        version: this.version,
+        platform: process.platform,
+        systemLanguage: this.systemLanguage,
+      },
+    };
+  }
+
+  workspaceForRenderer() {
+    const workspace = this.store.publicState();
+    for (const profile of workspace.profiles) {
+      let exeIcon = null;
+      try {
+        const bytes = fs.readFileSync(path.join(this.dataDir, 'icons', `${profile.id}.png`));
+        if (bytes.length <= 512 * 1024) {
+          exeIcon = `data:image/png;base64,${bytes.toString('base64')}`;
+        }
+      } catch {
+        // No executable icon is available.
+      }
+      if (exeIcon) profile.iconDataUrl = exeIcon;
+      // Prefer a bundled image for a known game; otherwise use the icon read
+      // from the executable the user selected. The renderer keeps its original
+      // geometric tile as a final fallback.
+      profile.imageDataUrl = this.presetIcons.get(profile.presetId) || exeIcon || null;
+    }
+    return workspace;
+  }
+
+  emitChanged() {
+    this.emit('changed');
+  }
+
+  profile(profileId) {
+    const profile = this.store.state.profiles.find((item) => item.id === profileId);
+    if (!profile) throw new Error('That game profile was not found.');
+    return profile;
+  }
+
+  mod(modId) {
+    const mod = this.store.state.mods.find((item) => item.id === modId);
+    if (!mod) throw new Error('That mod was not found in the library.');
+    return mod;
+  }
+
+  ensureNotRunning(profileId) {
+    if (this.running.has(profileId)) {
+      throw new Error('Close the game before changing its profile or mods.');
+    }
+  }
+
+  // ------------------------------------------------------------------ profiles
+
+  addProfile(input) {
+    const profile = buildProfileRecord(input);
+    if (this.store.state.profiles.some((item) => item.name.toLowerCase() === profile.name.toLowerCase())) {
+      throw new Error('A profile with that name already exists.');
+    }
+    this.store.state.profiles.push(profile);
+    if (!this.store.state.activeProfileId) this.store.state.activeProfileId = profile.id;
+    this.store.log('profile', 'Profile created', `${profile.name} · ${profile.loaderFamily}`);
+    this.store.save();
+    this.emitChanged();
+    return profile;
+  }
+
+  updateProfile(profileId, input) {
+    const existing = this.profile(profileId);
+    this.ensureNotRunning(profileId);
+    const next = buildProfileRecord(input, existing);
+    if (
+      this.store.state.profiles.some(
+        (item) => item.id !== profileId && item.name.toLowerCase() === next.name.toLowerCase(),
+      )
+    ) {
+      throw new Error('A profile with that name already exists.');
+    }
+    const pathsChanged =
+      existing.exePath !== next.exePath ||
+      existing.loaderPath !== next.loaderPath ||
+      existing.loaderArgs !== next.loaderArgs ||
+      existing.modsDir !== next.modsDir ||
+      existing.loaderType !== next.loaderType;
+    if (pathsChanged) clearManagedDeployment(this.dataDir, existing);
+    Object.assign(existing, next);
+    this.store.log('profile', 'Profile updated', `${next.name} · next launch uses the new setup`);
+    this.store.save();
+    this.emitChanged();
+    return existing;
+  }
+
+  removeProfile(profileId) {
+    const profile = this.profile(profileId);
+    this.ensureNotRunning(profileId);
+    clearManagedDeployment(this.dataDir, profile);
+    const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profileId);
+    this.store.state.mods = this.store.state.mods.filter((mod) => mod.profileId !== profileId);
+    fs.rmSync(path.join(this.dataDir, 'library', profileId), { recursive: true, force: true });
+    fs.rmSync(path.join(this.dataDir, 'deploy', `${profileId}.json`), { force: true });
+    fs.rmSync(path.join(this.dataDir, 'icons', `${profileId}.png`), { force: true });
+    this.store.state.profiles = this.store.state.profiles.filter((item) => item.id !== profileId);
+    if (this.store.state.activeProfileId === profileId) {
+      this.store.state.activeProfileId = this.store.state.profiles[0]?.id || null;
+    }
+    this.store.log('profile', 'Profile removed', `${profile.name} · ${profileMods.length} library entries removed`);
+    this.store.save();
+    this.emitChanged();
+  }
+
+  setActiveProfile(profileId) {
+    this.profile(profileId);
+    this.store.state.activeProfileId = profileId;
+    this.store.save();
+    this.emitChanged();
+  }
+
+  // ---------------------------------------------------------------------- mods
+
+  importModsFromEntries(profileId, entries) {
+    const profile = this.profile(profileId);
+    this.ensureNotRunning(profileId);
+    const units = splitModUnits(entries);
+    const added = [];
+    const now = new Date().toISOString();
+
+    try {
+      for (const unit of units) {
+        const iniBuffer = unit.files.get('mod.ini');
+        const ini = iniBuffer ? parseModIni(iniBuffer) : {};
+        const name = clampText(ini.name || unit.name, 80) || 'Imported mod';
+        const id = makeId('mod');
+        const dest = path.join(this.dataDir, 'library', profileId, id);
+        try {
+          writeEntries(dest, unit.files);
+        } catch (error) {
+          fs.rmSync(dest, { recursive: true, force: true });
+          throw error;
+        }
+        const stats = analyzeEntries(unit.files);
+        const mod = {
+          id,
+          profileId,
+          name,
+          author: clampText(ini.author, 60),
+          version: clampText(ini.version, 24),
+          category: 'Uncategorised',
+          description: clampText(ini.description, 500),
+          enabled: false,
+          sizeBytes: stats.sizeBytes,
+          fileCount: stats.fileCount,
+          installedAt: now,
+          source: 'local',
+        };
+        this.store.state.mods.push(mod);
+        added.push(mod);
+      }
+    } catch (error) {
+      // A pack import is all-or-nothing: roll back entries already created in
+      // memory and on disk so a malformed later folder cannot leave a partial
+      // library that is not in workspace.json.
+      for (const mod of added) {
+        this.store.state.mods = this.store.state.mods.filter((item) => item.id !== mod.id);
+        fs.rmSync(path.join(this.dataDir, 'library', profileId, mod.id), { recursive: true, force: true });
+      }
+      throw error;
+    }
+
+    this.store.log(
+      'mod',
+      added.length === 1 ? 'Mod imported' : 'Mods imported',
+      `${added.length} added to ${profile.name} from local files · unarmed`,
+    );
+    this.store.save();
+    return { added };
+  }
+
+  importMods(profileId, kind, sourcePath) {
+    this.profile(profileId);
+    this.ensureNotRunning(profileId);
+    if (!sourcePath || !exists(sourcePath)) throw new Error('The selected import source no longer exists.');
+    let entries;
+    if (kind === 'folder') {
+      entries = readFolderEntries(sourcePath);
+    } else if (kind === 'zip') {
+      if (path.extname(sourcePath).toLowerCase() !== '.zip') {
+        throw new Error('Choose a .zip archive. Extract other archive types first.');
+      }
+      entries = readZipEntries(fs.readFileSync(sourcePath));
+    } else {
+      throw new Error('Choose a folder or a .zip archive to import.');
+    }
+    const result = this.importModsFromEntries(profileId, entries);
+    this.emitChanged();
+    return result;
+  }
+
+  redeployIfPreviouslyManaged(profile, hadDeployment) {
+    if (!hadDeployment) return false;
+    try {
+      stageMods({
+        dataDir: this.dataDir,
+        profile,
+        mods: this.store.state.mods.filter((mod) => mod.profileId === profile.id),
+      });
+      return true;
+    } catch (error) {
+      clearManagedDeployment(this.dataDir, profile);
+      this.store.log('mod', 'Staging needs attention', error.message);
+      return false;
+    }
+  }
+
+  toggleMod(modId, enabled) {
+    const mod = this.mod(modId);
+    const profile = this.profile(mod.profileId);
+    this.ensureNotRunning(profile.id);
+    const hadDeployment = Boolean(readDeployment(this.dataDir, profile.id));
+    mod.enabled = Boolean(enabled);
+    this.store.log('mod', mod.enabled ? 'Mod armed' : 'Mod disarmed', `${mod.name} · ${profile.name}`);
+    this.store.save();
+    if (hadDeployment) this.redeployIfPreviouslyManaged(profile, hadDeployment);
+    this.emitChanged();
+    return mod;
+  }
+
+  removeMod(modId) {
+    const mod = this.mod(modId);
+    const profile = this.profile(mod.profileId);
+    this.ensureNotRunning(profile.id);
+    const hadDeployment = Boolean(readDeployment(this.dataDir, profile.id));
+    if (hadDeployment) clearManagedDeployment(this.dataDir, profile);
+    this.store.state.mods = this.store.state.mods.filter((item) => item.id !== modId);
+    fs.rmSync(path.join(this.dataDir, 'library', profile.id, mod.id), { recursive: true, force: true });
+    this.store.log('mod', 'Mod removed', `${mod.name} · ${profile.name}`);
+    this.store.save();
+    if (hadDeployment) this.redeployIfPreviouslyManaged(profile, hadDeployment);
+    this.emitChanged();
+  }
+
+  // -------------------------------------------------------------------- launching
+
+  async launchProfile(profileId) {
+    const profile = this.profile(profileId);
+    if (this.running.has(profileId)) throw new Error(`${profile.name} is already running.`);
+    if (!exists(profile.exePath)) {
+      throw new Error('The game executable could not be found. Edit the profile and update its game path.');
+    }
+    if (!exists(profile.loaderPath)) {
+      throw new Error('The launcher could not be found. Edit the profile and update its launcher path.');
+    }
+
+    let configNote = null;
+    if (profile.loaderType === '3dmigoto') {
+      const iniPath = path.join(path.dirname(profile.loaderPath), 'd3dx.ini');
+      if (!exists(iniPath)) {
+        throw new Error('d3dx.ini was not found next to the 3DMigoto loader. Check the loader installation.');
+      }
+      if (this.store.state.settings.autoConfigureD3dx) {
+        const result = patchD3dxIni(iniPath, { exePath: profile.exePath });
+        if (result.changed) configNote = 'd3dx.ini pointed at this game';
+      }
+    }
+
+    const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profileId);
+    let staged;
+    try {
+      staged = stageMods({ dataDir: this.dataDir, profile, mods: profileMods });
+    } catch (error) {
+      throw new Error(`Could not stage mods: ${error.message}`);
+    }
+    const armed = profileMods.filter((mod) => mod.enabled);
+
+    let child;
+    try {
+      child = spawn(profile.loaderPath, splitArgs(profile.loaderArgs), {
+        cwd: path.dirname(profile.loaderPath),
+        windowsHide: true,
+        stdio: 'ignore',
+        shell: false,
+        detached: false,
+      });
+      await new Promise((resolve, reject) => {
+        child.once('spawn', resolve);
+        child.once('error', reject);
+      });
+    } catch (error) {
+      this.store.log('launch', 'Launch failed', `${profile.name} · ${error.message}`);
+      this.store.save();
+      this.emitChanged();
+      throw new Error(`Could not start ${path.basename(profile.loaderPath)}: ${error.message}`);
+    }
+
+    const startedAt = Date.now();
+    const run = { child, startedAt };
+    this.running.set(profileId, run);
+    profile.lastPlayedAt = new Date().toISOString();
+    this.store.log(
+      'launch',
+      'Launch requested',
+      `${profile.name} · ${armed.length} mod${armed.length === 1 ? '' : 's'} armed · ${
+        staged.mode === 'copy' ? 'copied' : 'linked'
+      }${configNote ? ` · ${configNote}` : ''}`,
+    );
+    this.store.save();
+    this.emitChanged();
+
+    let finalized = false;
+    const finish = (code, signal, error = null) => {
+      if (finalized) return;
+      finalized = true;
+      const activeRun = this.running.get(profileId);
+      if (!activeRun || activeRun.child !== child) return;
+      this.running.delete(profileId);
+      const elapsed = formatDuration(Date.now() - startedAt);
+      this.store.log(
+        'launch',
+        error ? 'Session ended with an error' : 'Session closed',
+        error
+          ? `${profile.name} · ${error.message}`
+          : `${profile.name} · ${elapsed} · exit code ${code ?? 'n/a'}${signal ? ` · ${signal}` : ''}`,
+      );
+      this.store.save();
+      this.emit('launch-exit', { profileId, code, signal, error });
+      this.emitChanged();
+    };
+    child.once('exit', (code, signal) => finish(code, signal));
+    child.once('error', (error) => finish(null, null, error));
+
+    return { profileId, pid: child.pid, staged: staged.staged, mode: staged.mode };
+  }
+
+  // -------------------------------------------------------------------- settings
+
+  updateSettings(patch) {
+    let changed = false;
+    if (typeof patch?.autoConfigureD3dx === 'boolean') {
+      this.store.state.settings.autoConfigureD3dx = patch.autoConfigureD3dx;
+      changed = true;
+    }
+    if (['ask', 'tray', 'exit'].includes(patch?.closeBehavior)) {
+      if (this.store.state.settings.closeBehavior !== patch.closeBehavior) {
+        this.store.state.settings.closeBehavior = patch.closeBehavior;
+        changed = true;
+      }
+    }
+    if (LANGUAGE_SETTINGS.includes(patch?.language)) {
+      if (this.store.state.settings.language !== patch.language) {
+        this.store.state.settings.language = patch.language;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.store.save();
+      this.emitChanged();
+    }
+  }
+}

@@ -1,0 +1,134 @@
+import { useState } from 'react';
+import { ArrowRight, FileArchive, FolderInput, LoaderCircle } from 'lucide-react';
+import { useApp, type ModalState } from '../app-context';
+import { Modal, Spinner } from './ui';
+
+// ---------------------------------------------------------------------- add mods
+
+export function AddModsModal({ onClose }: { onClose: () => void }) {
+  const app = useApp();
+  const { t } = app;
+  const profile = app.activeProfile;
+  const [busy, setBusy] = useState<'folder' | 'zip' | null>(null);
+  if (!profile) return null;
+
+  const importFrom = async (kind: 'folder' | 'zip') => {
+    if (busy) return;
+    setBusy(kind);
+    try {
+      const result = await window.sytronic.importMods(profile.id, kind);
+      if (result.cancelled) return;
+      const added = result.added?.length ?? 0;
+      if (added > 0) {
+        app.toast(
+          t(added === 1 ? 'toast.modsImportedOne' : 'toast.modsImportedOther', { count: added }),
+          t('toast.modsImportedDetail', { name: profile.name }),
+          'success',
+        );
+      } else {
+        app.toast(t('toast.nothingImported'), t('toast.nothingImportedDetail'), 'neutral');
+      }
+      onClose();
+    } catch (caught) {
+      app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal
+      title={t('addMods.title')}
+      description={t('addMods.description', { name: profile.name })}
+      onClose={onClose}
+      width={510}
+      closeDisabled={Boolean(busy)}
+    >
+      <div className="choice-list">
+        <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importFrom('folder')}>
+          <span className="choice-icon">
+            <FolderInput size={19} />
+          </span>
+          <span className="choice-copy">
+            <strong>{t('addMods.folderTitle')}</strong>
+            <span>{t('addMods.folderBody')}</span>
+          </span>
+          <span className="choice-tail">{busy === 'folder' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+        </button>
+
+        <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importFrom('zip')}>
+          <span className="choice-icon">
+            <FileArchive size={19} />
+          </span>
+          <span className="choice-copy">
+            <strong>{t('addMods.zipTitle')}</strong>
+            <span>{t('addMods.zipBody')}</span>
+          </span>
+          <span className="choice-tail">{busy === 'zip' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+        </button>
+      </div>
+      <p className="modal-footnote">{t('addMods.footnote')}</p>
+    </Modal>
+  );
+}
+
+// --------------------------------------------------------------------- confirm
+
+export function ConfirmModal({
+  modal,
+  onClose,
+}: {
+  modal: Extract<ModalState, { type: 'confirm' }>;
+  onClose: () => void;
+}) {
+  const app = useApp();
+  const { t } = app;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await modal.onConfirm();
+      onClose();
+    } catch (caught) {
+      setError(app.cleanError(caught));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={modal.title}
+      onClose={onClose}
+      width={440}
+      closeDisabled={busy}
+      footer={
+        <>
+          <span className="modal-footer-spacer" />
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            className={`btn ${modal.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}
+            onClick={() => void confirm()}
+            disabled={busy}
+          >
+            {busy ? <LoaderCircle size={14} className="spin" /> : null}
+            {modal.confirmLabel}
+          </button>
+        </>
+      }
+    >
+      <p className="body-copy">{modal.body}</p>
+      {error ? (
+        <div className="form-error" role="alert">
+          {error}
+        </div>
+      ) : null}
+    </Modal>
+  );
+}

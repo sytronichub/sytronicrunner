@@ -1,0 +1,111 @@
+{
+  "profile": {
+    "id": "demo-profile",
+    "name": "Starlit Echo",
+    "presetId": "sample",
+    "loaderFamily": "SAMPLE",
+    "loaderType": "custom",
+    "loaderArgs": "",
+    "accent": "#B77A46",
+    "art": "sample",
+    "isSample": true
+  },
+  "mods": [
+    {
+      "id": "moonlit-atelier",
+      "name": "Moonlit Atelier",
+      "author": "Lune Works",
+      "version": "1.3.0",
+      "category": "Outfits",
+      "description": "An after-hours coat study in deep navy with quiet brass trim. A sample library entry for exploring profiles and load order.",
+      "enabled": true,
+      "art": "dusk",
+      "accent": "#6C7896",
+      "files": {
+        "mod.ini": "; Name: Moonlit Atelier\n; Author: Lune Works\n; Version: 1.3.0\n; Description: Sample library entry. Not a game shader mod.\n\n[Constants]\nglobal $sytronic_sample = 1\n",
+        "README.md": "# Moonlit Atelier\n\nThis folder is a sample entry shipped with Sytronic Runner.\nIt demonstrates how a mod is stored, toggled, and staged for a launch.\n\nReplace the contents with a real 3DMigoto mod folder to use it in a game.\n",
+        "manifest.json": "{\n  \"name\": \"Moonlit Atelier\",\n  \"kind\": \"sample\",\n  \"layout\": \"3DMigoto\"\n}\n"
+      }
+    },
+    {
+      "id": "starlace-hair",
+      "name": "Starlace Hair",
+      "author": "Mina K.",
+      "version": "1.1.2",
+      "category": "Cosmetics",
+      "description": "A cool-toned hair sample with a restrained silver-blue palette. Toggle it off and on to see the workspace update.",
+      "enabled": true,
+      "art": "indigo",
+      "accent": "#7D84A8",
+      "files": {
+        "mod.ini": "; Name: Starlace Hair\n; Author: Mina K.\n; Version: 1.1.2\n; Description: Sample library entry. Not a game shader mod.\n\n[Constants]\nglobal $sytronic_sample = 1\n",
+        "README.md": "# Starlace Hair\n\nSample entry shipped with Sytronic Runner. No game files are modified.\n",
+        "manifest.json": "{\n  \"name\": \"Starlace Hair\",\n  \"kind\": \"sample\",\n  \"layout\": \"3DMigoto\"\n}\n"
+      }
+    },
+    {
+      "id": "cinderwing-coat",
+      "name": "Cinderwing Coat",
+      "author": "Mina K.",
+      "version": "1.0.4",
+      "category": "Outfits",
+      "description": "A warm rust and charcoal outerwear concept. Useful for checking how neighbouring palette tiles behave in the library.",
+      "enabled": true,
+      "art": "ember",
+      "accent": "#B5684E",
+      "files": {
+        "mod.ini": "; Name: Cinderwing Coat\n; Author: Mina K.\n; Version: 1.0.4\n; Description: Sample library entry. Not a game shader mod.\n\n[Constants]\nglobal $sytronic_sample = 1\n",
+        "README.md": "# Cinderwing Coat\n\nSample entry shipped with Sytronic Runner. No game files are modified.\n",
+        "manifest.json": "{\n  \"name\": \"Cinderwing Coat\",\n  \"kind\": \"sample\",\n  \"layout\": \"3DMigoto\"\n}\n"
+      }
+    },
+    {
+      "id": "aurora-hud",
+      "name": "Aurora HUD",
+      "author": "Kite Systems",
+      "version": "2.0.1",
+      "category": "Interface",
+      "description": "A reduced interface skin built around thin rules and seafoam labels. Sample entry, safe to remove at any time.",
+      "enabled": true,
+      "art": "mint",
+      "accent": "#4E8580",
+      "files": {
+        "mod.ini": "; Name: Aurora HUD\n; Author: Kite Systems\n; Version: 2.0.1\n; Description: Sample library entry. Not a game shader mod.\n\n[Constants]\nglobal $sytronic_sample = 1\n",
+        "README.md": "# Aurora HUD\n\nSample entry shipped with Sytronic Runner. No game files are modified.\n",
+        "manifest.json": "{\n  \"name\": \"Aurora HUD\",\n  \"kind\": \"sample\",\n  \"layout\": \"3DMigoto\"\n}\n"
+      }
+    },
+    {
+      "id": "mint-tea-charm",
+      "name": "Mint Tea Charm",
+      "author": "Lune Works",
+      "version": "1.0.0",
+      "category": "Accessories",
+      "description": "A small sage-toned charm concept, kept idle to show how unarmed mods stay in the library without being staged.",
+      "enabled": false,
+      "art": "mint",
+      "accent": "#688B79",
+      "files": {
+        "mod.ini": "; Name: Mint Tea Charm\n; Author: Lune Works\n; Version: 1.0.0\n; Description: Sample library entry. Not a game shader mod.\n\n[Constants]\nglobal $sytronic_sample = 1\n",
+        "README.md": "# Mint Tea Charm\n\nSample entry shipped with Sytronic Runner. No game files are modified.\n",
+        "manifest.json": "{\n  \"name\": \"Mint Tea Charm\",\n  \"kind\": \"sample\",\n  \"layout\": \"3DMigoto\"\n}\n"
+      }
+    },
+    {
+      "id": "night-parade",
+      "name": "Night Parade",
+      "author": "Kite Systems",
+      "version": "0.9.3",
+      "category": "Interface",
+      "description": "A muted dark interface kit under development. Sample entry for trying the idle filter and detail drawer.",
+      "enabled": false,
+      "art": "slate",
+      "accent": "#5E6773",
+      "files": {
+        "mod.ini": "; Name: Night Parade\n; Author: Kite Systems\n; Version: 0.9.3\n; Description: Sample library entry. Not a game shader mod.\n\n[Constants]\nglobal $sytronic_sample = 1\n",
+        "README.md": "# Night Parade\n\nSample entry shipped with Sytronic Runner. No game files are modified.\n",
+        "manifest.json": "{\n  \"name\": \"Night Parade\",\n  \"kind\": \"sample\",\n  \"layout\": \"3DMigoto\"\n}\n"
+      }
+    }
+  ]
+}

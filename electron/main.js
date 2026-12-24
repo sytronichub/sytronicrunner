@@ -1,0 +1,525 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { WorkspaceStore } from './core/store.js';
+import { RunnerService } from './core/services.js';
+import { checkForUpdates, isAllowedReleaseUrl } from './core/updates.js';
+import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
+
+const execFileAsync = promisify(execFile);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+const resourcesDir = path.join(rootDir, 'resources');
+const TEST_HOOKS = process.env.SYTRONIC_TEST_HOOKS === '1';
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MAX_ICON_BYTES = 512 * 1024;
+
+app.setName('Sytronic Runner');
+if (process.platform === 'win32') app.setAppUserModelId('dev.sytronic.runner');
+
+const customDataDir = process.env.SYTRONIC_DATA_DIR ? path.resolve(process.env.SYTRONIC_DATA_DIR) : null;
+// The packaged portable build keeps its workspace beside the executable so it
+// does not depend on access to the user profile. A source checkout uses .data
+// in the project folder. SYTRONIC_DATA_DIR overrides either default.
+const defaultDataDir = app.isPackaged
+  ? path.join(path.dirname(app.getPath('exe')), 'data')
+  : path.join(rootDir, '.data');
+const dataDir = customDataDir || defaultDataDir;
+fs.mkdirSync(dataDir, { recursive: true });
+
+function migrateLegacyPortableData(targetDir) {
+  try {
+    if (!app.isPackaged || fs.existsSync(path.join(targetDir, 'workspace.json'))) return;
+    const legacyDir = path.join(app.getPath('appData'), 'Sytronic Runner', 'data');
+    if (path.resolve(legacyDir) === path.resolve(targetDir)) return;
+    if (!fs.existsSync(path.join(legacyDir, 'workspace.json'))) return;
+    // Copy only workspace-owned data, never the old Chromium profile or its
+    // cached lock files. Normal schema migration then runs in WorkspaceStore.
+    for (const name of ['workspace.json', 'library', 'deploy', 'icons', 'tools']) {
+      const source = path.join(legacyDir, name);
+      if (fs.existsSync(source)) fs.cpSync(source, path.join(targetDir, name), { recursive: true, force: false });
+    }
+    console.log(`Copied previous Sytronic Runner workspace data from ${legacyDir}`);
+  } catch (error) {
+    console.error(`Could not copy previous workspace data: ${error?.message || error}`);
+  }
+}
+
+if (!customDataDir) migrateLegacyPortableData(dataDir);
+app.setPath('userData', path.join(dataDir, '.electron-profile'));
+
+let mainWindow = null;
+let store = null;
+let service = null;
+let tray = null;
+let trayMenu = null;
+let trayActions = null;
+let isQuitting = false;
+let helperPath = null;
+let systemLanguage = 'en';
+let rendererReady = false;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
+  });
+}
+
+function send(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function broadcast() {
+  if (!service) return;
+  send('sytronic:state', service.snapshot());
+}
+
+function handle(channel, listener) {
+  ipcMain.handle(`sytronic:${channel}`, async (_event, ...args) => {
+    try {
+      return await listener(...args);
+    } catch (error) {
+      console.error(`[ipc:${channel}] ${error?.message || error}`);
+      throw new Error(error?.message || 'The operation failed.');
+    }
+  });
+}
+
+function textOption(value, max = 200) {
+  return typeof value === 'string' ? value.slice(0, max) : '';
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (store) createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function copyResourceToData(relativeSource, relativeDestination) {
+  const source = path.join(resourcesDir, relativeSource);
+  const destination = path.join(store.dataDir, relativeDestination);
+  if (!fs.existsSync(source)) return null;
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.copyFileSync(source, destination);
+  return destination;
+}
+
+function getLanguage() {
+  return effectiveLanguage(store?.state?.settings?.language || 'system', systemLanguage);
+}
+
+function trayLabel(key) {
+  return translate(getLanguage(), key);
+}
+
+function updateTrayMenu() {
+  if (!tray || tray.isDestroyed() || !trayActions) return;
+  trayMenu = Menu.buildFromTemplate([
+    { label: trayLabel('tray.open'), click: trayActions.open },
+    { label: trayLabel('tray.exit'), click: trayActions.exit },
+  ]);
+  tray.setContextMenu(trayMenu);
+}
+
+function createTray() {
+  if (tray && !tray.isDestroyed()) return;
+  try {
+    // nativeImage/Tray work most reliably from a real file on disk rather than
+    // a path inside app.asar, so keep one small runtime copy in the data dir.
+    // Windows should be given a multi-resolution ICO here; resized PNGs can
+    // end up blank in the notification area on some DPI/shell combinations.
+    const windowsTray = process.platform === 'win32';
+    const iconPath = copyResourceToData(
+      windowsTray ? 'icon.ico' : 'icon.png',
+      windowsTray ? 'runtime/tray.ico' : 'runtime/tray.png',
+    );
+    if (!iconPath) throw new Error('The tray icon file is missing.');
+    const image = nativeImage.createFromPath(iconPath);
+    if (image.isEmpty()) throw new Error('The tray icon could not be loaded.');
+    tray = new Tray(windowsTray ? iconPath : image);
+    tray.setToolTip('Sytronic Runner');
+
+    trayActions = {
+      open: () => showMainWindow(),
+      exit: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    };
+    updateTrayMenu();
+    tray.on('click', trayActions.open);
+    tray.on('double-click', trayActions.open);
+  } catch (error) {
+    console.error(`Could not create the tray icon: ${error?.message || error}`);
+  }
+}
+
+function isPng(buffer) {
+  return Buffer.isBuffer(buffer) && buffer.length > PNG_SIGNATURE.length && buffer.subarray(0, 8).equals(PNG_SIGNATURE);
+}
+
+function iconFile(profileId) {
+  return path.join(store.dataDir, 'icons', `${profileId}.png`);
+}
+
+function removeTemp(file) {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+async function prepareIconHelper() {
+  try {
+    return copyResourceToData(path.join('tools', 'SytronicIconExtractor.exe'), path.join('tools', 'SytronicIconExtractor.exe'));
+  } catch (error) {
+    console.error(`Could not prepare the icon extractor: ${error?.message || error}`);
+    return null;
+  }
+}
+
+/**
+ * Pull the icon embedded in the game's .exe. The tiny bundled Windows helper
+ * asks the shell for the largest available image (typically 256px); Electron's
+ * own file-icon API is the fallback when that helper is unavailable or fails.
+ */
+async function extractProfileIcon(profile, { clearOnFailure = false } = {}) {
+  if (!store) return false;
+  const iconsDir = path.join(store.dataDir, 'icons');
+  fs.mkdirSync(iconsDir, { recursive: true });
+  const target = iconFile(profile.id);
+  const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let extracted = false;
+
+  if (helperPath && process.platform === 'win32') {
+    const temporary = path.join(iconsDir, `.${profile.id}.${nonce}.png`);
+    try {
+      await execFileAsync(helperPath, [profile.exePath, temporary], {
+        windowsHide: true,
+        timeout: 6000,
+        maxBuffer: 1024 * 1024,
+      });
+      if (fs.existsSync(temporary)) {
+        const bytes = fs.readFileSync(temporary);
+        if (isPng(bytes) && bytes.length <= MAX_ICON_BYTES) {
+          fs.renameSync(temporary, target);
+          extracted = true;
+        }
+      }
+    } catch {
+      /* Fall through to Electron's file-icon lookup. */
+    } finally {
+      removeTemp(temporary);
+    }
+  }
+
+  if (!extracted) {
+    try {
+      const image = await app.getFileIcon(profile.exePath, { size: 'large' });
+      if (!image.isEmpty()) {
+        const bytes = image.toPNG();
+        if (isPng(bytes) && bytes.length <= MAX_ICON_BYTES) {
+          const temporary = path.join(iconsDir, `.${profile.id}.${nonce}-fallback.png`);
+          fs.writeFileSync(temporary, bytes);
+          fs.renameSync(temporary, target);
+          extracted = true;
+        }
+      }
+    } catch {
+      /* No usable icon. The UI keeps its generated geometric tile. */
+    }
+  }
+
+  if (!extracted && clearOnFailure) removeTemp(target);
+  return extracted;
+}
+
+async function ensureMissingProfileIcons() {
+  if (!store) return;
+  fs.mkdirSync(path.join(store.dataDir, 'icons'), { recursive: true });
+  const missing = store.state.profiles.filter((profile) => !fs.existsSync(iconFile(profile.id)));
+  await Promise.all(missing.map((profile) => extractProfileIcon(profile, { clearOnFailure: false })));
+}
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 900,
+    minWidth: 1080,
+    minHeight: 710,
+    show: false,
+    title: 'Sytronic Runner',
+    backgroundColor: '#F3F2EE',
+    icon: path.join(resourcesDir, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#16191C',
+      symbolColor: '#D8D9D4',
+      height: 36,
+    },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      webSecurity: true,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
+
+  rendererReady = false;
+  mainWindow.webContents.on('did-finish-load', () => {
+    rendererReady = true;
+  });
+  mainWindow.webContents.on('did-start-loading', () => {
+    rendererReady = false;
+  });
+
+  mainWindow.on('close', (event) => {
+    if (isQuitting || !store) return;
+    const behavior = store.state.settings.closeBehavior;
+    if (behavior === 'exit') return;
+    if (behavior === 'tray') {
+      event.preventDefault();
+      mainWindow.hide();
+      return;
+    }
+    // "ask": let the renderer show the localized close prompt. If the page is
+    // still loading or unavailable, do not leave an unclosable window behind.
+    if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault();
+      mainWindow.webContents.send('sytronic:close-request');
+    } else {
+      isQuitting = true;
+      app.quit();
+    }
+  });
+
+  // The local-only UI never opens child windows or navigates away.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const current = mainWindow.webContents.getURL();
+    if (targetUrl !== current) event.preventDefault();
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  const devUrl = process.env.SYTRONIC_DEV_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(rootDir, 'dist', 'index.html'));
+  }
+}
+
+function registerIpc() {
+  handle('bootstrap', () => service.snapshot());
+
+  handle('dialog:pick-executable', async (options = {}) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: textOption(options.title, 80) || 'Choose an executable',
+      properties: ['openFile'],
+      filters: [{ name: 'Windows applications', extensions: ['exe'] }],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  });
+
+  handle('dialog:pick-folder', async (options = {}) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: textOption(options.title, 80) || 'Choose a folder',
+      defaultPath: textOption(options.defaultPath, 500) || undefined,
+      properties: ['openDirectory'],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  });
+
+  handle('dialog:pick-mod-file', async (profileId, kind) => {
+    if (kind === 'folder') {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose a mod folder',
+        properties: ['openDirectory'],
+      });
+      if (result.canceled) return { cancelled: true };
+      return service.importMods(profileId, kind, result.filePaths[0]);
+    }
+    if (kind === 'zip') {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose a mod archive',
+        properties: ['openFile'],
+        filters: [{ name: 'Zip archives', extensions: ['zip'] }],
+      });
+      if (result.canceled) return { cancelled: true };
+      return service.importMods(profileId, kind, result.filePaths[0]);
+    }
+    throw new Error('Choose a folder or zip archive.');
+  });
+
+  handle('game:create', async (input) => {
+    const profile = service.addProfile(input);
+    await extractProfileIcon(profile, { clearOnFailure: false });
+    service.emitChanged();
+    return profile;
+  });
+  handle('game:update', async (profileId, input) => {
+    const before = service.profile(profileId);
+    const previousExe = before.exePath;
+    const updated = service.updateProfile(profileId, input);
+    if (previousExe !== updated.exePath) {
+      await extractProfileIcon(updated, { clearOnFailure: true });
+      service.emitChanged();
+    }
+    return updated;
+  });
+  handle('game:delete', (profileId) => service.removeProfile(profileId));
+  handle('game:set-active', (profileId) => service.setActiveProfile(profileId));
+
+  handle('mods:toggle', (modId, enabled) => service.toggleMod(modId, enabled));
+  handle('mods:remove', (modId) => service.removeMod(modId));
+
+  handle('launch:profile', (profileId) => service.launchProfile(profileId));
+
+  handle('settings:update', (patch) => service.updateSettings(patch || {}));
+
+  handle('close:resolve', ({ action, remember } = {}) => {
+    if (action !== 'tray' && action !== 'exit') throw new Error('Unknown close action.');
+    if (remember) {
+      store.state.settings.closeBehavior = action;
+      store.log(
+        'system',
+        'Close behavior saved',
+        action === 'tray' ? 'Minimize to tray' : 'Exit application',
+      );
+      store.save();
+      broadcast();
+      updateTrayMenu();
+    }
+    if (action === 'exit') {
+      isQuitting = true;
+      setImmediate(() => app.quit());
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.hide();
+    }
+    return true;
+  });
+
+  handle('app:open-data-folder', async () => {
+    const error = await shell.openPath(store.dataDir);
+    if (error) throw new Error(error);
+    return true;
+  });
+
+  handle('updates:check', () =>
+    checkForUpdates({
+      currentVersion: app.getVersion(),
+      feedUrl: process.env.SYTRONIC_UPDATE_FEED_URL || undefined,
+    }),
+  );
+
+  handle('updates:open-release', async (url) => {
+    if (!isAllowedReleaseUrl(url)) throw new Error('That release link is not allowed.');
+    await shell.openExternal(String(url));
+    return true;
+  });
+}
+
+function installTestHooks() {
+  if (!TEST_HOOKS) return;
+  globalThis.__sytronicTest = {
+    getTrayState: () => ({
+      exists: Boolean(tray && !tray.isDestroyed()),
+      menuLabels: trayMenu ? trayMenu.items.map((item) => item.label).filter(Boolean) : [],
+    }),
+    invokeTrayItem: (label) => {
+      const item = trayMenu?.items.find((candidate) => candidate.label === label);
+      if (item && typeof item.click === 'function') {
+        item.click(item, mainWindow, {});
+        return true;
+      }
+      const action = label === 'Open Sytronic Runner Window' ? trayActions?.open : label === 'Exit' ? trayActions?.exit : null;
+      if (!action) return false;
+      action();
+      return true;
+    },
+    getWindowState: () => {
+      const windows = BrowserWindow.getAllWindows();
+      return {
+        count: windows.length,
+        visible: Boolean(windows[0] && !windows[0].isDestroyed() && windows[0].isVisible()),
+        minimized: Boolean(windows[0] && !windows[0].isDestroyed() && windows[0].isMinimized()),
+      };
+    },
+    getCloseBehavior: () => store?.state.settings.closeBehavior || null,
+    getLanguage: () => getLanguage(),
+    getSystemLanguage: () => systemLanguage,
+    isQuitting: () => isQuitting,
+  };
+}
+
+async function start() {
+  systemLanguage = resolveLanguage(process.env.SYTRONIC_SYSTEM_LANGUAGE || app.getLocale());
+  store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  service = new RunnerService({
+    store,
+    dataDir,
+    resourcesDir,
+    version: app.getVersion(),
+    systemLanguage,
+  });
+  helperPath = await prepareIconHelper();
+  await ensureMissingProfileIcons();
+  service.on('changed', () => {
+    broadcast();
+    updateTrayMenu();
+  });
+
+  registerIpc();
+  createTray();
+  installTestHooks();
+  createWindow();
+}
+
+if (gotLock) {
+  app.whenReady().then(start).catch((error) => {
+    console.error(error);
+    dialog.showErrorBox('Sytronic Runner could not start', error?.stack || String(error));
+    app.quit();
+  });
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
+  app.on('will-quit', () => {
+    if (tray && !tray.isDestroyed()) tray.destroy();
+    tray = null;
+    trayMenu = null;
+    trayActions = null;
+  });
+  app.on('activate', () => {
+    showMainWindow();
+  });
+  app.on('window-all-closed', () => {
+    if (process.platform === 'darwin') return;
+    if (!isQuitting && store?.state.settings.closeBehavior === 'tray') return;
+    app.quit();
+  });
+}

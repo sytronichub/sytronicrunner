@@ -1,0 +1,57 @@
+{
+  "name": "sytronic-runner",
+  "productName": "Sytronic Runner",
+  "version": "0.4.1",
+  "private": true,
+  "description": "A local-first mod launcher for anime games.",
+  "type": "module",
+  "main": "electron/main.js",
+  "author": "Sytronic Runner contributors",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sytronichub/sytronicrunner.git"
+  },
+  "homepage": "https://github.com/sytronichub/sytronicrunner#readme",
+  "bugs": {
+    "url": "https://github.com/sytronichub/sytronicrunner/issues"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "test": "node --test --test-isolation=none tests/backend.test.mjs tests/i18n.test.mjs tests/updates.test.mjs",
+    "test:ui": "node tests/ui-smoke.mjs",
+    "test:tray": "node tests/tray-smoke.mjs",
+    "test:i18n": "node tests/i18n-ui-smoke.mjs",
+    "test:update-ui": "node tests/update-ui-smoke.mjs",
+    "test:all": "npm run check:i18n && npm test && npm run test:ui && npm run test:tray && npm run test:i18n && npm run test:update-ui",
+    "docs:screenshots": "node scripts/capture-docs.mjs",
+    "build:demo": "node scripts/build-demo.mjs",
+    "build:icon": "node scripts/build-icon.mjs",
+    "build:helper": "node scripts/build-icon-helper.mjs",
+    "build:artifacts": "npm run build:icon && npm run build:demo && npm run build:helper",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@fontsource-variable/ibm-plex-sans": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "lucide-react": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

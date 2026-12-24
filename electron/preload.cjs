@@ -1,0 +1,35 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (channel, ...args) => ipcRenderer.invoke(`sytronic:${channel}`, ...args);
+
+function subscribe(channel, callback) {
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('sytronic', {
+  bootstrap: () => invoke('bootstrap'),
+  onState: (callback) => subscribe('sytronic:state', callback),
+  onCloseRequest: (callback) => subscribe('sytronic:close-request', () => callback()),
+  resolveCloseAction: (input) => invoke('close:resolve', input),
+
+  pickExecutable: (options) => invoke('dialog:pick-executable', options),
+  pickFolder: (options) => invoke('dialog:pick-folder', options),
+  importMods: (profileId, kind) => invoke('dialog:pick-mod-file', profileId, kind),
+
+  createGame: (input) => invoke('game:create', input),
+  updateGame: (profileId, input) => invoke('game:update', profileId, input),
+  deleteGame: (profileId) => invoke('game:delete', profileId),
+  setActiveGame: (profileId) => invoke('game:set-active', profileId),
+
+  toggleMod: (modId, enabled) => invoke('mods:toggle', modId, enabled),
+  removeMod: (modId) => invoke('mods:remove', modId),
+
+  launchProfile: (profileId) => invoke('launch:profile', profileId),
+
+  updateSettings: (patch) => invoke('settings:update', patch),
+  openDataFolder: () => invoke('app:open-data-folder'),
+  checkForUpdates: () => invoke('updates:check'),
+  openUpdateRelease: (url) => invoke('updates:open-release', url),
+});
