@@ -13,9 +13,9 @@ import {
   downloadReleaseAsset,
   prepareUpdateInstaller,
 } from './core/update-installer.js';
-import { isMinecraftProfile, listMinecraftVersions } from './core/minecraft.js';
+import { isMinecraftProfile, listMinecraftVersions, requiredJavaMajorForVersion } from './core/minecraft.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
-import { downloadMinecraftVersion, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
+import { downloadJavaRuntime, downloadMinecraftVersion, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -356,6 +356,7 @@ function registerIpc() {
   let updateInstallInProgress = false;
   let activeUpdateControl = null;
   let minecraftLoginPrompt = null;
+  let minecraftDownloadAbort = null;
   handle('bootstrap', () => service.snapshot());
 
   handle('dialog:pick-executable', async (options = {}) => {
@@ -418,8 +419,12 @@ function registerIpc() {
     const versionId = String(input.versionId || '');
     const gameDir = String(input.gameDir || '');
     const loader = MINECRAFT_LOADERS.includes(input.loader) ? input.loader : 'vanilla';
+    const source = input.source === 'bmclapi' ? 'bmclapi' : 'official';
     if (!versionId) throw new Error('Choose a Minecraft version to download.');
     if (!gameDir || !path.isAbsolute(gameDir)) throw new Error('Choose a Minecraft download folder first.');
+    if (minecraftDownloadAbort) throw new Error('A Minecraft download is already in progress.');
+    const controller = new AbortController();
+    minecraftDownloadAbort = controller;
     let lastSent = 0;
     const sendProgress = (progress) => {
       const now = Date.now();
@@ -430,23 +435,54 @@ function registerIpc() {
         }
       }
     };
-    const result = await downloadMinecraftVersion({ versionId, gameDir, onProgress: sendProgress });
-    let installedLoader = null;
-    if (loader !== 'vanilla') {
-      installedLoader = await installMinecraftLoader({
+    try {
+      const result = await downloadMinecraftVersion({ versionId, gameDir, onProgress: sendProgress, source, signal: controller.signal });
+      let installedLoader = null;
+      if (loader !== 'vanilla') {
+        installedLoader = await installMinecraftLoader({
+          loader,
+          gameVersion: versionId,
+          gameDir: result.gameDir,
+          javaPath: String(input.javaPath || ''),
+          onProgress: sendProgress,
+        });
+      }
+      return {
+        ...result,
         loader,
-        gameVersion: versionId,
-        gameDir: result.gameDir,
-        javaPath: String(input.javaPath || ''),
-        onProgress: sendProgress,
-      });
+        selectedVersionId: installedLoader?.versionId || versionId,
+        loaderVersion: installedLoader?.loaderVersion || '',
+      };
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Minecraft download cancelled.');
+      throw error;
+    } finally {
+      if (minecraftDownloadAbort === controller) minecraftDownloadAbort = null;
     }
-    return {
-      ...result,
-      loader,
-      selectedVersionId: installedLoader?.versionId || versionId,
-      loaderVersion: installedLoader?.loaderVersion || '',
-    };
+  });
+
+  handle('minecraft:download-cancel', () => {
+    if (!minecraftDownloadAbort) return false;
+    minecraftDownloadAbort.abort();
+    return true;
+  });
+
+  handle('minecraft:download-java', async (input = {}) => {
+    const gameDir = String(input.gameDir || '');
+    const versionId = String(input.versionId || '');
+    if (!gameDir || !path.isAbsolute(gameDir)) throw new Error('Choose a Minecraft game folder first.');
+    if (!versionId) throw new Error('Choose an installed Minecraft version first.');
+    const major = requiredJavaMajorForVersion(gameDir, versionId);
+    if (!major) throw new Error('This Minecraft version does not declare a required Java version.');
+    return downloadJavaRuntime({
+      major,
+      dataDir,
+      onProgress: (progress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('sytronic:minecraft-download-progress', progress);
+        }
+      },
+    });
   });
 
   handle('minecraft:login-start', async () => {

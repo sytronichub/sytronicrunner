@@ -95,6 +95,14 @@ function resolveChain(gameDir, versionId) {
   return chain.reverse();
 }
 
+export function requiredJavaMajorForVersion(gameDir, versionId) {
+  let major = null;
+  for (const { data } of resolveChain(gameDir, versionId)) {
+    if (Number(data.javaVersion?.majorVersion) > 0) major = Number(data.javaVersion.majorVersion);
+  }
+  return major;
+}
+
 function platformContext() {
   const osName = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
   const arch =
@@ -227,7 +235,7 @@ function javaMajorVersion(executable) {
   return major;
 }
 
-function collectJavaCandidates(profile, gameDir, env) {
+function collectJavaCandidates(profile, gameDir, env, extraRuntimeRoots = []) {
   const candidates = [];
   if (profile.javaPath) candidates.push(profile.javaPath);
   if (env.JAVA_HOME) {
@@ -252,6 +260,9 @@ function collectJavaCandidates(profile, gameDir, env) {
     }
   };
   scanRuntime(path.join(gameDir, 'runtime'));
+  for (const root of extraRuntimeRoots) {
+    if (root) scanRuntime(root);
+  }
   const commonRoots = [
     env.ProgramFiles && path.join(env.ProgramFiles, 'Java'),
     env.ProgramFiles && path.join(env.ProgramFiles, 'Eclipse Adoptium'),
@@ -269,11 +280,11 @@ function collectJavaCandidates(profile, gameDir, env) {
   return [...new Set(candidates.map((candidate) => String(candidate || '')).filter(Boolean))];
 }
 
-export function findJavaExecutable(profile, gameDir, env = process.env, requiredMajor = null) {
+export function findJavaExecutable(profile, gameDir, env = process.env, requiredMajor = null, extraRuntimeRoots = []) {
   if (profile.javaPath && fs.existsSync(profile.javaPath) && fs.statSync(profile.javaPath).isFile()) {
     return profile.javaPath;
   }
-  const evaluated = collectJavaCandidates(profile, gameDir, env)
+  const evaluated = collectJavaCandidates(profile, gameDir, env, extraRuntimeRoots)
     .filter((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile())
     .map((candidate) => ({ path: candidate, major: javaMajorVersion(candidate) }));
   if (evaluated.length === 0) {
@@ -417,7 +428,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   }
 
   const classpath = uniqueList([...classpathEntries, clientJar]).join(path.delimiter);
-  const javaExecutable = findJavaExecutable(profile, installDir, process.env, requiredJavaMajor);
+  const javaExecutable = findJavaExecutable(profile, installDir, process.env, requiredJavaMajor, [path.join(dataDir, 'runtimes')]);
   const replacements = {
     auth_player_name: session.name,
     version_name: launchVersionId,
@@ -508,6 +519,48 @@ export function readMinecraftDeployment(dataDir, profileId) {
   return { mods: [], resourcepacks: [], shaderpacks: [] };
 }
 
+/** Add/remove only Sytronic-managed resource packs in options.txt; leave user entries alone. */
+function updateManagedResourcePackOptions(gameDir, removeNames = [], addNames = []) {
+  if (removeNames.length === 0 && addNames.length === 0) return;
+  const optionsPath = path.join(gameDir, 'options.txt');
+  let lines = [];
+  try {
+    if (fs.existsSync(optionsPath)) lines = fs.readFileSync(optionsPath, 'utf8').split(/\r?\n/);
+  } catch {
+    return;
+  }
+  const index = lines.findIndex((line) => line.startsWith('resourcePacks:'));
+  let packs = [];
+  if (index >= 0) {
+    try {
+      const parsed = JSON.parse(lines[index].slice('resourcePacks:'.length));
+      if (Array.isArray(parsed)) packs = parsed.map(String);
+    } catch {
+      packs = [];
+    }
+  }
+  const removeSet = new Set(removeNames.map((name) => `file/${name}`));
+  packs = packs.filter((entry) => !removeSet.has(entry));
+  for (const name of addNames) {
+    const entry = `file/${name}`;
+    if (!packs.includes(entry)) packs.push(entry);
+  }
+  const value = `resourcePacks:${JSON.stringify(packs)}`;
+  if (index >= 0) lines[index] = value;
+  else if (addNames.length > 0) {
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    lines.push(value, '');
+  } else {
+    return;
+  }
+  try {
+    fs.mkdirSync(gameDir, { recursive: true });
+    fs.writeFileSync(optionsPath, lines.join('\n'), 'utf8');
+  } catch {
+    /* options.txt is optional; launch still works if it is read-only */
+  }
+}
+
 export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = null) {
   const root = minecraftGameDirectory(profile) || profile.minecraftDir || '';
   const groups = readMinecraftDeployment(dataDir, profile.id);
@@ -531,6 +584,7 @@ export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = nul
       }
     }
   }
+  if (groups.resourcepacks?.length) updateManagedResourcePackOptions(root, groups.resourcepacks, []);
   fs.rmSync(deploymentFile(dataDir, profile.id), { force: true });
   return removed;
 }
@@ -558,6 +612,7 @@ export function stageMinecraftMods({ dataDir, profile, mods }) {
   }
   fs.mkdirSync(path.dirname(deploymentFile(dataDir, profile.id)), { recursive: true });
   fs.writeFileSync(deploymentFile(dataDir, profile.id), JSON.stringify({ groups }, null, 2));
+  if (groups.resourcepacks.length) updateManagedResourcePackOptions(gameDir, [], groups.resourcepacks);
   return { staged: Object.values(groups).reduce((sum, list) => sum + list.length, 0), mode: 'copied' };
 }
 

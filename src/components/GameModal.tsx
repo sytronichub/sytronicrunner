@@ -112,12 +112,14 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     return basename(dir).toLowerCase() === '.minecraft' ? dirname(dir) : dir;
   });
   const [selectedLoader, setSelectedLoader] = useState<MinecraftLoaderType>('vanilla');
+  const [downloadSource, setDownloadSource] = useState<'official' | 'bmclapi'>('official');
   const [manifest, setManifest] = useState<MinecraftManifest | null>(null);
   const [manifestLoading, setManifestLoading] = useState(false);
   const [manifestError, setManifestError] = useState<string | null>(null);
   const [manifestSearch, setManifestSearch] = useState('');
   const [downloadVersionId, setDownloadVersionId] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [downloadingJava, setDownloadingJava] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<MinecraftDownloadProgress | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const isSample = profile?.presetId === 'sample';
@@ -202,6 +204,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         gameDir: targetDir,
         loader: selectedLoader,
         javaPath: form.javaPath,
+        source: downloadSource,
       });
       await scanMinecraft(result.gameDir);
       const selectedVersion = result.selectedVersionId || result.versionId;
@@ -220,6 +223,31 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       setDownloadError(app.cleanError(caught));
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const downloadMatchingJava = async () => {
+    if (downloadingJava || !form.minecraftDir.trim() || !form.minecraftVersion) return;
+    setDownloadingJava(true);
+    try {
+      const result = await window.sytronic.downloadMatchingJava({
+        gameDir: form.minecraftDir,
+        versionId: form.minecraftVersion,
+      });
+      setForm((current) => ({ ...current, javaPath: result.javaPath }));
+      app.toast(t('minecraft.javaDownloaded'), t('minecraft.javaDownloadedDetail', { major: result.major }), 'success');
+    } catch (caught) {
+      app.toast(t('minecraft.javaDownloadFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setDownloadingJava(false);
+    }
+  };
+
+  const cancelMinecraftDownload = async () => {
+    try {
+      await window.sytronic.cancelMinecraftDownload();
+    } catch {
+      /* the download promise still settles and reports its own error */
     }
   };
 
@@ -421,9 +449,12 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         'loader-libraries': t('minecraft.downloadPhaseLoaderLibraries'),
         'loader-download': t('minecraft.downloadPhaseLoaderDownload'),
         installer: t('minecraft.downloadPhaseInstaller'),
+        'java-download': t('minecraft.downloadPhaseJavaDownload'),
+        'java-extract': t('minecraft.downloadPhaseJavaExtract'),
       }[downloadProgress.phase] || t('minecraft.downloadPhaseManifest')
     : '';
   const downloadTargetDir = minecraftTargetDir(downloadRootDir);
+  const downloadCancelable = downloading && (!downloadProgress || ['manifest', 'client', 'libraries', 'asset-index', 'assets'].includes(downloadProgress.phase));
   const footer = (
     <>
       {profile ? (
@@ -722,6 +753,20 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                         ))}
                       </select>
                       <div className="form-field minecraft-loader-field">
+                        <label className="field-label" htmlFor="mc-download-source">{t('minecraft.downloadSource')}</label>
+                        <select
+                          id="mc-download-source"
+                          className="text-input"
+                          value={downloadSource}
+                          onChange={(event) => setDownloadSource(event.target.value as 'official' | 'bmclapi')}
+                          disabled={downloading}
+                        >
+                          <option value="official">{t('minecraft.downloadSourceOfficial')}</option>
+                          <option value="bmclapi">{t('minecraft.downloadSourceMirror')}</option>
+                        </select>
+                        <p className="field-help">{t('minecraft.downloadSourceHelp')}</p>
+                      </div>
+                      <div className="form-field minecraft-loader-field">
                         <label className="field-label" htmlFor="mc-download-loader">{t('minecraft.loaderLabel')}</label>
                         <select
                           id="mc-download-loader"
@@ -753,6 +798,17 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                           <span className="minecraft-download-status">
                             {downloadPhaseLabel} {downloadProgress.current}/{downloadProgress.total} ({downloadPercent}%)
                           </span>
+                        ) : null}
+                        {downloading ? (
+                          <button
+                            id="mc-download-cancel"
+                            type="button"
+                            className="btn btn-secondary btn-compact"
+                            disabled={!downloadCancelable}
+                            onClick={() => void cancelMinecraftDownload()}
+                          >
+                            {t('minecraft.downloadCancel')}
+                          </button>
                         ) : null}
                       </div>
                       {downloading ? (
@@ -822,6 +878,21 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                   <FolderOpen size={14} />
                   <span>{t('common.browse')}</span>
                 </button>
+              </div>
+              <div className="minecraft-download-actions">
+                <button
+                  id="mc-download-java"
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  disabled={downloadingJava || downloading || !form.minecraftDir.trim() || !form.minecraftVersion}
+                  onClick={() => void downloadMatchingJava()}
+                >
+                  {downloadingJava ? <Spinner size={13} /> : null}
+                  <span>{downloadingJava ? t('minecraft.javaDownloading') : t('minecraft.javaDownload')}</span>
+                </button>
+                {downloadingJava && downloadProgress ? (
+                  <span className="minecraft-download-status">{downloadPhaseLabel}</span>
+                ) : null}
               </div>
               <p className="field-help">{t('minecraft.javaHelp')}</p>
             </div>

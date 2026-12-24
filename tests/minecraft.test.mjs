@@ -16,13 +16,16 @@ import {
   parseMinecraftModMetadata,
   parseMinecraftResourcePackMetadata,
   readMinecraftDeployment,
+  requiredJavaMajorForVersion,
   stageMinecraftMods,
   validateMinecraftMods,
 } from '../electron/core/minecraft.js';
 import {
   downloadMinecraftVersion,
+  downloadJavaRuntime,
   fetchMinecraftManifest,
   installMinecraftLoader,
+  mapMinecraftDownloadUrl,
 } from '../electron/core/minecraft-downloader.js';
 import {
   completeMicrosoftAuth,
@@ -347,6 +350,7 @@ test('resource packs and shader packs stage into their own folders and keep user
     fs.mkdirSync(path.join(gameDir, folder), { recursive: true });
     fs.writeFileSync(path.join(gameDir, folder, fileName), 'user content');
   }
+  fs.writeFileSync(path.join(gameDir, 'options.txt'), 'resourcePacks:["vanilla","file/user-pack.zip"]\nlang:en_us\n');
   const result = stageMinecraftMods({
     dataDir,
     profile,
@@ -365,10 +369,17 @@ test('resource packs and shader packs stage into their own folders and keep user
   assert.equal(deployment.mods.length, 1);
   assert.equal(deployment.resourcepacks.length, 1);
   assert.equal(deployment.shaderpacks.length, 1);
+  assert.match(
+    fs.readFileSync(path.join(gameDir, 'options.txt'), 'utf8'),
+    /resourcePacks:\["vanilla","file\/user-pack\.zip","file\/syt_rp-1__Pack\.zip"\]/,
+  );
   clearMinecraftDeployment(dataDir, profile);
   assert.deepEqual(fs.readdirSync(path.join(gameDir, 'mods')), ['user-mod.jar']);
   assert.deepEqual(fs.readdirSync(path.join(gameDir, 'resourcepacks')), ['user-pack.zip']);
   assert.deepEqual(fs.readdirSync(path.join(gameDir, 'shaderpacks')), ['user-shader.zip']);
+  const optionsAfter = fs.readFileSync(path.join(gameDir, 'options.txt'), 'utf8');
+  assert.match(optionsAfter, /resourcePacks:\["vanilla","file\/user-pack\.zip"\]/);
+  assert.match(optionsAfter, /lang:en_us/);
 });
 
 test('resource pack metadata reads pack.mcmeta without inventing versions', () => {
@@ -795,4 +806,74 @@ test('MOD metadata and validation catch wrong loader families and missing requir
   assert.deepEqual(forgeMeta.loaders, ['forge', 'neoforge']);
   assert.deepEqual(forgeMeta.requiredMods, ['othermod']);
   assert.equal(forgeMeta.mcVersion, '[1.20.1,1.21)');
+});
+
+test('Minecraft download source mapping switches only vanilla hosts to BMCLAPI', () => {
+  assert.equal(
+    mapMinecraftDownloadUrl('https://piston-meta.mojang.com/v1/packages/abc.json', 'official'),
+    'https://piston-meta.mojang.com/v1/packages/abc.json',
+  );
+  assert.equal(
+    mapMinecraftDownloadUrl('https://piston-meta.mojang.com/v1/packages/abc.json', 'bmclapi'),
+    'https://bmclapi2.bangbang93.com/v1/packages/abc.json',
+  );
+  assert.equal(
+    mapMinecraftDownloadUrl('https://libraries.minecraft.net/com/example/lib.jar', 'bmclapi'),
+    'https://bmclapi2.bangbang93.com/maven/com/example/lib.jar',
+  );
+  assert.equal(
+    mapMinecraftDownloadUrl('https://resources.download.minecraft.net/ab/abcdef', 'bmclapi'),
+    'https://bmclapi2.bangbang93.com/assets/ab/abcdef',
+  );
+  assert.equal(
+    mapMinecraftDownloadUrl('https://maven.fabricmc.net/net/fabricmc/test.jar', 'bmclapi'),
+    'https://maven.fabricmc.net/net/fabricmc/test.jar',
+  );
+});
+
+test('matching Java runtime downloads, verifies, extracts, and is reused from the app runtime folder', async (t) => {
+  const dataDir = tempDir(t);
+  const zip = Buffer.from(zipSync({
+    'jre-21/bin/javaw.exe': strToU8('fake javaw'),
+    'jre-21/bin/java.exe': strToU8('fake java'),
+    'jre-21/bin/server/server.properties': strToU8('server=1'),
+    'jre-21/release': strToU8('JAVA_VERSION="21.0.1"'),
+  }));
+  const checksum = createHash('sha256').update(zip).digest('hex');
+  const link = 'https://github.com/adoptium/test-jre.zip';
+  let requests = 0;
+  const fetchImpl = async (url) => {
+    requests += 1;
+    if (String(url).startsWith('https://api.adoptium.net/v3/assets/latest/21/')) {
+      return new Response(JSON.stringify([
+        { binary: { package: { link, checksum, name: 'test-jre.zip', size: zip.length } } },
+      ]), { status: 200 });
+    }
+    if (url === link) return new Response(zip, { status: 200 });
+    throw new Error('unexpected Java URL ' + url);
+  };
+  const progress = [];
+  const first = await downloadJavaRuntime({ major: 21, dataDir, fetchImpl, onProgress: (entry) => progress.push(entry) });
+  assert.equal(first.major, 21);
+  assert.equal(first.cached, false);
+  assert.ok(first.javaPath.startsWith(path.join(dataDir, 'runtimes', 'temurin-21')));
+  assert.equal(fs.readFileSync(first.javaPath, 'utf8'), 'fake javaw');
+  assert.equal(fs.existsSync(path.join(dataDir, 'runtimes', 'temurin-21', 'release')), true);
+  assert.ok(progress.some((entry) => entry.phase === 'java-download'));
+  assert.ok(progress.some((entry) => entry.phase === 'java-extract'));
+  const requestCount = requests;
+  const second = await downloadJavaRuntime({ major: 21, dataDir, fetchImpl });
+  assert.equal(second.cached, true);
+  assert.equal(second.javaPath, first.javaPath);
+  assert.equal(requests, requestCount, 'cached runtime does not trigger another download');
+});
+
+test('required Java major comes from the version javaVersion metadata', (t) => {
+  const gameDir = tempDir(t);
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.writeFileSync(
+    path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'),
+    JSON.stringify({ id: '1.20.1', javaVersion: { majorVersion: 17 } }),
+  );
+  assert.equal(requiredJavaMajorForVersion(gameDir, '1.20.1'), 17);
 });

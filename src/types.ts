@@ -181,7 +181,9 @@ export interface MinecraftDownloadProgress {
     | 'done'
     | 'loader-libraries'
     | 'loader-download'
-    | 'installer';
+    | 'installer'
+    | 'java-download'
+    | 'java-extract';
   current: number;
   total: number;
   label?: string;
@@ -248,6 +250,7 @@ export interface SytronicBridge {
     gameDir: string;
     loader?: MinecraftLoaderType;
     javaPath?: string;
+    source?: 'official' | 'bmclapi';
   }): Promise<{
     versionId: string;
     gameDir: string;
@@ -255,6 +258,8 @@ export interface SytronicBridge {
     loaderVersion?: string;
   }>;
   onMinecraftDownloadProgress(callback: (progress: MinecraftDownloadProgress) => void): () => void;
+  cancelMinecraftDownload(): Promise<boolean>;
+  downloadMatchingJava(input: { gameDir: string; versionId: string }): Promise<{ major: number; javaPath: string }>;
   setMinecraftAccountMode(mode: 'online' | 'offline'): Promise<{ mode: 'online' | 'offline'; account: MinecraftAccount | null }>;
   pickMinecraftSkin(): Promise<string | null>;
   saveMinecraftOfflineAccount(input: { username: string; skinPath: string }): Promise<{

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { unzipSync } from 'fflate';
 import { findJavaExecutable, listMinecraftVersions } from './minecraft.js';
 
 export const MINECRAFT_MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
@@ -32,40 +33,68 @@ function isAllowedMinecraftUrl(raw) {
     host === 'maven.minecraftforge.net' ||
     host === 'files.minecraftforge.net' ||
     host === 'maven.neoforged.net'
+    || host === 'api.adoptium.net'
+    || host === 'github.com'
+    || host.endsWith('.githubusercontent.com')
+    || host === 'bmclapi2.bangbang93.com'
   );
+}
+
+export function mapMinecraftDownloadUrl(rawUrl, source = 'official') {
+  if (source !== 'bmclapi') return String(rawUrl || '');
+  try {
+    const url = new URL(String(rawUrl));
+    if (['piston-meta.mojang.com', 'piston-data.mojang.com', 'launchermeta.mojang.com', 'launcher.mojang.com'].includes(url.hostname)) {
+      url.hostname = 'bmclapi2.bangbang93.com';
+    } else if (url.hostname === 'libraries.minecraft.net') {
+      url.hostname = 'bmclapi2.bangbang93.com';
+      url.pathname = `/maven${url.pathname}`;
+    } else if (url.hostname === 'resources.download.minecraft.net') {
+      url.hostname = 'bmclapi2.bangbang93.com';
+      url.pathname = `/assets${url.pathname}`;
+    }
+    return url.toString();
+  } catch {
+    return String(rawUrl || '');
+  }
 }
 
 function sha1Of(bytes) {
   return crypto.createHash('sha1').update(bytes).digest('hex');
 }
 
-async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2 } = {}) {
+async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2, signal = null } = {}) {
   if (!isAllowedMinecraftUrl(rawUrl)) throw new Error('Minecraft download URL is not allowed.');
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
+      const requestSignal = signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs);
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.4', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.5', Accept: '*/*' },
         redirect: 'follow',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: requestSignal,
       });
       if (!response.ok) throw new Error(`Minecraft download failed (${response.status}): ${rawUrl}`);
       return Buffer.from(await response.arrayBuffer());
     } catch (error) {
       lastError = error;
+      if (signal?.aborted) break;
       if (attempt < retries) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }
   }
+  if (signal?.aborted) throw new Error('Minecraft download cancelled.');
   if (lastError?.message?.includes(rawUrl)) throw lastError;
   throw new Error(`${lastError?.message || 'Minecraft download failed'}: ${rawUrl}`);
 }
 
-async function fetchJson(fetchImpl, url) {
-  const bytes = await fetchBytes(fetchImpl, url, { timeoutMs: 60_000 });
+async function fetchJson(fetchImpl, url, { signal = null } = {}) {
+  const bytes = await fetchBytes(fetchImpl, url, { timeoutMs: 60_000, signal });
   return JSON.parse(bytes.toString('utf8'));
 }
 
-async function writeFileVerified({ fetchImpl, url, dest, sha1 = '', size = null, label = '' }) {
+async function writeFileVerified({ fetchImpl, url, dest, sha1 = '', size = null, label = '', signal = null, source = 'official' }) {
   if (dest && fs.existsSync(dest)) {
     try {
       const stat = fs.statSync(dest);
@@ -77,7 +106,7 @@ async function writeFileVerified({ fetchImpl, url, dest, sha1 = '', size = null,
     }
   }
   if (!url) throw new Error(`Minecraft download is missing a URL for ${label || path.basename(dest || 'file')}.`);
-  const bytes = await fetchBytes(fetchImpl, url, { timeoutMs: 180_000 });
+  const bytes = await fetchBytes(fetchImpl, mapMinecraftDownloadUrl(url, source), { timeoutMs: 180_000, signal });
   if (sha1 && sha1Of(bytes) !== sha1) throw new Error(`Minecraft download checksum mismatch: ${label || path.basename(dest)}`);
   if (size !== null && bytes.length !== size) throw new Error(`Minecraft download size mismatch: ${label || path.basename(dest)}`);
   if (dest) {
@@ -110,8 +139,11 @@ function nativeClassifier(library) {
   return String(template).replace('${arch}', process.arch === 'ia32' ? '32' : '64');
 }
 
-export async function fetchMinecraftManifest({ fetchImpl = globalThis.fetch } = {}) {
-  const manifest = await fetchJson(fetchImpl, MINECRAFT_MANIFEST_URL);
+export async function fetchMinecraftManifest({ fetchImpl = globalThis.fetch, source = 'official' } = {}) {
+  const manifestUrl = source === 'bmclapi'
+    ? 'https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json'
+    : MINECRAFT_MANIFEST_URL;
+  const manifest = await fetchJson(fetchImpl, manifestUrl);
   if (!manifest || !Array.isArray(manifest.versions)) throw new Error('Minecraft version manifest could not be read.');
   return {
     latest: manifest.latest || {},
@@ -120,7 +152,7 @@ export async function fetchMinecraftManifest({ fetchImpl = globalThis.fetch } = 
       .map((entry) => ({
         id: String(entry.id),
         type: String(entry.type || 'release'),
-        url: String(entry.url),
+        url: mapMinecraftDownloadUrl(String(entry.url), source),
         time: entry.time || null,
         releaseTime: entry.releaseTime || null,
       })),
@@ -150,6 +182,8 @@ export async function downloadMinecraftVersion({
   fetchImpl = globalThis.fetch,
   onProgress = null,
   concurrency = 8,
+  source = 'official',
+  signal = null,
 } = {}) {
   if (!versionId) throw new Error('Choose a Minecraft version to download.');
   const root = path.resolve(String(gameDir || ''));
@@ -158,10 +192,10 @@ export async function downloadMinecraftVersion({
 
   const report = (phase, current, total, label = '') => onProgress?.({ phase, current, total, label });
   report('manifest', 0, 1);
-  const manifest = await fetchMinecraftManifest({ fetchImpl });
+  const manifest = await fetchMinecraftManifest({ fetchImpl, source });
   const entry = manifest.versions.find((version) => version.id === versionId);
   if (!entry) throw new Error(`Minecraft version "${versionId}" was not found in Mojang's version list.`);
-  const version = await fetchJson(fetchImpl, entry.url);
+  const version = await fetchJson(fetchImpl, entry.url, { signal });
   if (!version || version.id !== versionId) throw new Error('Minecraft version metadata could not be read.');
 
   const versionDir = path.join(root, 'versions', versionId);
@@ -177,6 +211,8 @@ export async function downloadMinecraftVersion({
     sha1: client.sha1 || '',
     size: Number.isFinite(client.size) ? client.size : null,
     label: `${versionId}.jar`,
+    source,
+    signal,
   });
   report('client', 1, 1);
 
@@ -216,7 +252,7 @@ export async function downloadMinecraftVersion({
   let completedLibraries = 0;
   report('libraries', 0, libraryFiles.length);
   await runPool(libraryFiles, concurrency, async (file) => {
-    await writeFileVerified({ fetchImpl, ...file, label: path.basename(file.dest) });
+    await writeFileVerified({ fetchImpl, ...file, label: path.basename(file.dest), source, signal });
     completedLibraries += 1;
     report('libraries', completedLibraries, libraryFiles.length);
   });
@@ -231,7 +267,7 @@ export async function downloadMinecraftVersion({
     const indexBytes = await (async () => {
       const existing = fs.existsSync(indexPath) ? fs.readFileSync(indexPath) : null;
       if (existing && (!version.assetIndex.sha1 || sha1Of(existing) === version.assetIndex.sha1)) return existing;
-      const bytes = await fetchBytes(fetchImpl, version.assetIndex.url, { timeoutMs: 120_000 });
+      const bytes = await fetchBytes(fetchImpl, mapMinecraftDownloadUrl(version.assetIndex.url, source), { timeoutMs: 120_000, signal });
       if (version.assetIndex.sha1 && sha1Of(bytes) !== version.assetIndex.sha1) throw new Error('Minecraft asset index checksum mismatch.');
       fs.mkdirSync(path.dirname(indexPath), { recursive: true });
       fs.writeFileSync(indexPath, bytes);
@@ -261,6 +297,8 @@ export async function downloadMinecraftVersion({
       sha1: asset.hash,
       size: asset.size,
       label: `asset ${asset.name}`,
+      source,
+      signal,
     });
     completedAssets += 1;
     report('assets', completedAssets, uniqueAssets.length);
@@ -291,12 +329,72 @@ export async function downloadMinecraftVersion({
       sha1: loggingFile.sha1 || '',
       size: Number.isFinite(loggingFile.size) ? loggingFile.size : null,
       label: 'Minecraft logging config',
+      source,
+      signal,
     });
   }
 
   fs.writeFileSync(path.join(versionDir, `${versionId}.json`), JSON.stringify(version, null, 2), 'utf8');
   report('done', 1, 1);
   return { versionId, gameDir: root, assetsIndex: assetIndexId, libraries: libraryFiles.length, assets: uniqueAssets.length };
+}
+
+/** Download and extract an official Eclipse Temurin JRE for a required Java major. */
+export async function downloadJavaRuntime({ major, dataDir, fetchImpl = globalThis.fetch, onProgress = null } = {}) {
+  const required = Number(major);
+  if (!Number.isInteger(required) || required < 8 || required > 40) throw new Error('Minecraft requested an unsupported Java major version.');
+  const runtimesDir = path.join(dataDir, 'runtimes');
+  const target = path.join(runtimesDir, `temurin-${required}`);
+  for (const name of ['javaw.exe', 'java.exe']) {
+    const existing = path.join(target, 'bin', name);
+    if (fs.existsSync(existing)) return { major: required, javaPath: existing, cached: true };
+  }
+  fs.mkdirSync(runtimesDir, { recursive: true });
+  onProgress?.({ phase: 'java-download', current: 0, total: 1, label: `Java ${required}` });
+  const apiUrl = `https://api.adoptium.net/v3/assets/latest/${required}/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse`;
+  const assets = await fetchJson(fetchImpl, apiUrl);
+  const pkg = Array.isArray(assets)
+    ? assets.map((entry) => entry?.binary?.package).find((entry) => entry?.link)
+    : null;
+  if (!pkg) throw new Error(`No Java runtime is available for Java ${required}.`);
+  const bytes = await fetchBytes(fetchImpl, pkg.link, { timeoutMs: 300_000, retries: 1 });
+  const checksum = String(pkg.checksum || '').toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(checksum)) {
+    const actual = crypto.createHash('sha256').update(bytes).digest('hex');
+    if (actual !== checksum) throw new Error('Java runtime download checksum mismatch.');
+  }
+  onProgress?.({ phase: 'java-download', current: 1, total: 1, label: `Java ${required}` });
+  onProgress?.({ phase: 'java-extract', current: 0, total: 1, label: `Java ${required}` });
+  const partial = `${target}.partial`;
+  fs.rmSync(partial, { recursive: true, force: true });
+  fs.mkdirSync(partial, { recursive: true });
+  let extracted;
+  try {
+    extracted = unzipSync(new Uint8Array(bytes));
+  } catch {
+    fs.rmSync(partial, { recursive: true, force: true });
+    throw new Error('Could not extract the downloaded Java runtime.');
+  }
+  for (const [entryName, entryBytes] of Object.entries(extracted)) {
+    if (entryName.endsWith('/')) continue;
+    const relative = entryName.replace(/\\/g, '/').split('/').slice(1).join('/');
+    if (!relative) continue;
+    const destination = path.resolve(partial, relative);
+    if (!destination.startsWith(path.resolve(partial) + path.sep)) continue;
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, entryBytes);
+  }
+  let javaName = '';
+  if (fs.existsSync(path.join(partial, 'bin', 'javaw.exe'))) javaName = 'javaw.exe';
+  else if (fs.existsSync(path.join(partial, 'bin', 'java.exe'))) javaName = 'java.exe';
+  if (!javaName) {
+    fs.rmSync(partial, { recursive: true, force: true });
+    throw new Error('The downloaded Java runtime does not contain bin\\java.exe.');
+  }
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.renameSync(partial, target);
+  onProgress?.({ phase: 'java-extract', current: 1, total: 1, label: `Java ${required}` });
+  return { major: required, javaPath: path.join(target, 'bin', javaName), cached: false };
 }
 
 export const MINECRAFT_LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge'];

@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('sytronic', {
   scanMinecraftVersions: (gameDir) => invoke('minecraft:scan', gameDir),
   getMinecraftManifest: () => invoke('minecraft:manifest'),
   downloadMinecraftVersion: (input) => invoke('minecraft:download-version', input),
+  cancelMinecraftDownload: () => invoke('minecraft:download-cancel'),
+  downloadMatchingJava: (input) => invoke('minecraft:download-java', input),
   importMinecraftMods: (profileId, kind) => invoke('dialog:pick-minecraft-mods', profileId, kind),
   startMinecraftLogin: () => invoke('minecraft:login-start'),
   pollMinecraftLogin: () => invoke('minecraft:login-poll'),

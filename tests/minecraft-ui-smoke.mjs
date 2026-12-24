@@ -93,6 +93,11 @@ try {
   assert.equal(await page.locator('#mc-download-root').inputValue(), runDir, 'download directory is the parent; .minecraft is appended automatically');
   assert.match(await page.locator('#mc-download-target').innerText(), /\.minecraft/i);
   assert.match(await page.locator('#mc-download-version').innerText(), /1\.21\.4 · release/);
+  assert.equal(await page.locator('#mc-download-source').inputValue(), 'official');
+  assert.deepEqual(await page.locator('#mc-download-source option').allTextContents(), [
+    'Official (Mojang)',
+    'BMCLAPI mirror (China)',
+  ]);
   assert.deepEqual(await page.locator('#mc-download-loader option').allTextContents(), [
     'None — vanilla only',
     'Fabric (latest stable)',

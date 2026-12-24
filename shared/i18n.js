@@ -17,6 +17,18 @@ export const LOCALES = {
 };
 
 const en = {
+  'minecraft.downloadSource': "Download source",
+  'minecraft.downloadSourceOfficial': "Official (Mojang)",
+  'minecraft.downloadSourceMirror': "BMCLAPI mirror (China)",
+  'minecraft.downloadSourceHelp': "Official uses Mojang servers. BMCLAPI mirrors vanilla Minecraft files; loader metadata and installers still use their official servers.",
+  'minecraft.downloadCancel': "Cancel",
+  'minecraft.javaDownload': "Download matching Java",
+  'minecraft.javaDownloading': "Downloading Java…",
+  'minecraft.javaDownloaded': "Java runtime downloaded",
+  'minecraft.javaDownloadedDetail': "Java {major} is ready and selected for this profile.",
+  'minecraft.javaDownloadFailed': "Could not download Java",
+  'minecraft.downloadPhaseJavaDownload': "Downloading Java runtime",
+  'minecraft.downloadPhaseJavaExtract': "Extracting Java runtime",
   'minecraft.memory': "Memory (MB)",
   'minecraft.memoryHelp': "Maximum Java heap, from 512 to 32768 MB.",
   'minecraft.isolation': "Version isolation",
@@ -394,6 +406,18 @@ const en = {
 };
 
 const zhCN = {
+  'minecraft.downloadSource': "下载源",
+  'minecraft.downloadSourceOfficial': "官方源（Mojang）",
+  'minecraft.downloadSourceMirror': "BMCLAPI 国内镜像",
+  'minecraft.downloadSourceHelp': "官方源使用 Mojang 服务器；BMCLAPI 仅镜像原版 Minecraft 文件，加载器元数据与安装器仍走各自官方源。",
+  'minecraft.downloadCancel': "取消下载",
+  'minecraft.javaDownload': "下载匹配的 Java",
+  'minecraft.javaDownloading': "正在下载 Java…",
+  'minecraft.javaDownloaded': "Java 运行时下载完成",
+  'minecraft.javaDownloadedDetail': "Java {major} 已下载并选中，保存配置后生效。",
+  'minecraft.javaDownloadFailed': "下载 Java 失败",
+  'minecraft.downloadPhaseJavaDownload': "正在下载 Java 运行时",
+  'minecraft.downloadPhaseJavaExtract': "正在解压 Java 运行时",
   'minecraft.memory': "内存（MB）",
   'minecraft.memoryHelp': "Java 最大堆内存，范围 512–32768 MB。",
   'minecraft.isolation': "版本隔离",
@@ -771,6 +795,18 @@ const zhCN = {
 };
 
 const zhTW = {
+  'minecraft.downloadSource': "下載來源",
+  'minecraft.downloadSourceOfficial': "官方來源（Mojang）",
+  'minecraft.downloadSourceMirror': "BMCLAPI 鏡像",
+  'minecraft.downloadSourceHelp': "官方來源使用 Mojang 伺服器；BMCLAPI 僅鏡像原版 Minecraft 檔案，載入器中繼資料與安裝器仍使用各自官方來源。",
+  'minecraft.downloadCancel': "取消下載",
+  'minecraft.javaDownload': "下載符合的 Java",
+  'minecraft.javaDownloading': "正在下載 Java…",
+  'minecraft.javaDownloaded': "Java 執行環境下載完成",
+  'minecraft.javaDownloadedDetail': "Java {major} 已下載並選取，儲存設定後生效。",
+  'minecraft.javaDownloadFailed': "下載 Java 失敗",
+  'minecraft.downloadPhaseJavaDownload': "正在下載 Java 執行環境",
+  'minecraft.downloadPhaseJavaExtract': "正在解壓縮 Java 執行環境",
   'minecraft.memory': "記憶體（MB）",
   'minecraft.memoryHelp': "Java 最大堆積記憶體，範圍 512–32768 MB。",
   'minecraft.isolation': "版本隔離",
@@ -1148,6 +1184,18 @@ const zhTW = {
 };
 
 const ja = {
+  'minecraft.downloadSource': "ダウンロード元",
+  'minecraft.downloadSourceOfficial': "公式（Mojang）",
+  'minecraft.downloadSourceMirror': "BMCLAPI ミラー（中国）",
+  'minecraft.downloadSourceHelp': "公式は Mojang サーバーを使用します。BMCLAPI はバニラ Minecraft のファイルのみをミラーし、ローダーのメタデータとインストーラーは各公式サーバーを使用します。",
+  'minecraft.downloadCancel': "キャンセル",
+  'minecraft.javaDownload': "対応 Java をダウンロード",
+  'minecraft.javaDownloading': "Java をダウンロード中…",
+  'minecraft.javaDownloaded': "Java ランタイムをダウンロードしました",
+  'minecraft.javaDownloadedDetail': "Java {major} をダウンロードして選択しました。保存後に反映されます。",
+  'minecraft.javaDownloadFailed': "Java をダウンロードできませんでした",
+  'minecraft.downloadPhaseJavaDownload': "Java ランタイムをダウンロード中",
+  'minecraft.downloadPhaseJavaExtract': "Java ランタイムを展開中",
   'minecraft.memory': "メモリ（MB）",
   'minecraft.memoryHelp': "Java の最大ヒープサイズ（512〜32768 MB）。",
   'minecraft.isolation': "バージョン分離",
@@ -1525,6 +1573,18 @@ const ja = {
 };
 
 const ko = {
+  'minecraft.downloadSource': "다운로드 소스",
+  'minecraft.downloadSourceOfficial': "공식 (Mojang)",
+  'minecraft.downloadSourceMirror': "BMCLAPI 미러 (중국)",
+  'minecraft.downloadSourceHelp': "공식은 Mojang 서버를 사용합니다. BMCLAPI는 바닐라 Minecraft 파일만 미러링하며 로더 메타데이터와 설치 프로그램은 각 공식 서버를 사용합니다.",
+  'minecraft.downloadCancel': "취소",
+  'minecraft.javaDownload': "맞는 Java 다운로드",
+  'minecraft.javaDownloading': "Java 다운로드 중…",
+  'minecraft.javaDownloaded': "Java 런타임 다운로드 완료",
+  'minecraft.javaDownloadedDetail': "Java {major}을(를) 다운로드해 선택했습니다. 저장 후 적용됩니다.",
+  'minecraft.javaDownloadFailed': "Java를 다운로드하지 못했습니다",
+  'minecraft.downloadPhaseJavaDownload': "Java 런타임 다운로드 중",
+  'minecraft.downloadPhaseJavaExtract': "Java 런타임 압축 해제 중",
   'minecraft.memory': "메모리(MB)",
   'minecraft.memoryHelp': "Java 최대 힙 메모리(512~32768MB).",
   'minecraft.isolation': "버전 격리",
