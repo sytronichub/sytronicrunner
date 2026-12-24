@@ -29,6 +29,12 @@ export function offlineUuid(username) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+export function normalizeUuid(value) {
+  const hex = String(value || '').replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/i.test(hex)) return String(value || '');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function validateOfflineSkin(filePath) {
   const resolved = path.resolve(String(filePath || ''));
   let bytes;
@@ -232,7 +238,7 @@ export async function completeMicrosoftAuth({
   }
   const expiresIn = Math.max(60, Number(minecraft.expires_in) || 86_400);
   return {
-    account: { id: String(profile.data.id), name: String(profile.data.name) },
+    account: { id: normalizeUuid(profile.data.id), name: String(profile.data.name) },
     accessToken: String(minecraft.access_token),
     refreshToken: String(refreshToken || ''),
     expiresAt: Date.now() + expiresIn * 1000,
@@ -474,7 +480,7 @@ export class MinecraftAuthManager {
     }
     const skins = Array.isArray(profile.data.skins) ? profile.data.skins : [];
     return {
-      id: String(profile.data.id),
+      id: normalizeUuid(profile.data.id),
       name: String(profile.data.name),
       skins: skins
         .filter((skin) => skin && skin.url)

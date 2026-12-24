@@ -155,6 +155,15 @@ function mavenPath(name, classifier = null) {
   );
 }
 
+/** Identity used to replace a library version with a child override. */
+function libraryIdentity(name) {
+  const parts = String(name || '').split(':');
+  if (parts.length < 3) return String(name || '');
+  const classifier = parts.length >= 4 ? parts[3] : '';
+  const extension = parts.length >= 5 ? parts[4] : 'jar';
+  return `${parts[0]}:${parts[1]}:${classifier}:${extension}`;
+}
+
 function expandArgument(value, replacements) {
   if (typeof value !== 'string') return null;
   let missing = false;
@@ -229,7 +238,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   const selectedId = String(profile.minecraftVersion || '');
   if (!selectedId) throw new Error('Select a Minecraft version or mod base first.');
   if (!session?.accessToken || !session?.name || !session?.id) {
-    throw new Error('Sign in with a Microsoft account that owns Minecraft: Java Edition first.');
+    throw new Error('Minecraft needs an online Microsoft account or a local offline username before launch.');
   }
 
   const selectedChain = resolveChain(gameDir, selectedId);
@@ -247,10 +256,11 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   let assetsName = null;
   let versionType = 'release';
   let clientDownload = null;
+  let loggingClient = null;
 
   for (const { data } of chain) {
     for (const library of data.libraries || []) {
-      if (library?.name) libraries.set(library.name, library);
+      if (library?.name) libraries.set(libraryIdentity(library.name), library);
     }
     if (data.arguments?.jvm) jvmArguments.push(...data.arguments.jvm);
     if (data.arguments?.game) gameArguments.push(...data.arguments.game);
@@ -260,6 +270,7 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
     if (data.assets) assetsName = data.assets;
     if (data.type) versionType = data.type;
     if (data.downloads?.client) clientDownload = data.downloads.client;
+    if (data.logging?.client) loggingClient = data.logging.client;
   }
   if (!mainClass) throw new Error('The selected Minecraft version does not define a main class.');
 
@@ -299,9 +310,21 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
 
   const assetsDir = path.join(gameDir, 'assets');
   const assetIndexId = assetIndex?.id || assetsName || 'legacy';
-  if (!fs.existsSync(path.join(assetsDir, 'indexes', `${assetIndexId}.json`))) {
+  const assetIndexPath = path.join(assetsDir, 'indexes', `${assetIndexId}.json`);
+  if (!fs.existsSync(assetIndexPath)) {
     throw new Error('Minecraft assets for this version are missing. Open the official Minecraft launcher once to finish installing it.');
   }
+  let assetIndexData = {};
+  try {
+    assetIndexData = JSON.parse(fs.readFileSync(assetIndexPath, 'utf8'));
+  } catch {
+    assetIndexData = {};
+  }
+  const gameAssetsDir = assetIndexData.virtual
+    ? path.join(assetsDir, 'virtual', assetIndexId)
+    : assetIndexData.map_to_resources
+      ? path.join(gameDir, 'resources')
+      : assetsDir;
 
   const nativesDir = path.join(dataDir, 'minecraft-natives', profile.id);
   fs.rmSync(nativesDir, { recursive: true, force: true });
@@ -332,8 +355,10 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
     game_directory: gameDir,
     assets_root: assetsDir,
     assets_index_name: assetIndexId,
+    game_assets: gameAssetsDir,
     auth_uuid: session.id,
     auth_access_token: session.accessToken,
+    auth_session: `token:${session.accessToken}:${session.id}`,
     clientid: 'sytronic-runner',
     auth_xuid: session.xuid || '',
     user_type: session.userType || 'msa',
@@ -356,6 +381,12 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
     jvm.push('-Djava.library.path=' + nativesDir, '-cp', classpath);
   }
   if (!jvm.some((item) => /^-Xm[sx]/.test(item))) jvm.unshift('-Xmx2G');
+  if (loggingClient?.argument && loggingClient?.file?.id) {
+    const loggingPath = path.join(assetsDir, 'log_configs', String(loggingClient.file.id));
+    if (fs.existsSync(loggingPath)) {
+      jvm.push(String(loggingClient.argument).replace(/\$\{path\}/g, loggingPath));
+    }
+  }
 
   let game = legacyArguments
     ? legacyArguments.split(/\s+/).filter(Boolean)

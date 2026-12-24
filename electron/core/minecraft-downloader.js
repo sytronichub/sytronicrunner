@@ -45,7 +45,7 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.2', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.3', Accept: '*/*' },
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -223,6 +223,8 @@ export async function downloadMinecraftVersion({
 
   let assetIndexId = version.assets || version.assetIndex?.id || 'legacy';
   let objects = {};
+  let assetVirtual = false;
+  let assetMapToResources = false;
   if (version.assetIndex?.url) {
     report('assets', 0, 1);
     const indexPath = path.join(root, 'assets', 'indexes', `${version.assetIndex.id}.json`);
@@ -238,6 +240,8 @@ export async function downloadMinecraftVersion({
     const index = JSON.parse(indexBytes.toString('utf8'));
     assetIndexId = version.assetIndex.id;
     objects = index.objects && typeof index.objects === 'object' ? index.objects : {};
+    assetVirtual = index.virtual === true;
+    assetMapToResources = index.map_to_resources === true;
   }
 
   const assetEntries = Object.entries(objects).map(([name, object]) => ({
@@ -261,6 +265,34 @@ export async function downloadMinecraftVersion({
     completedAssets += 1;
     report('assets', completedAssets, uniqueAssets.length);
   });
+
+  if (assetVirtual || assetMapToResources) {
+    for (const asset of assetEntries) {
+      const source = path.join(root, 'assets', 'objects', asset.hash.slice(0, 2), asset.hash);
+      if (!fs.existsSync(source)) continue;
+      const relativeName = asset.name.replace(/\\/g, '/').split('/');
+      if (relativeName.some((part) => !part || part === '.' || part === '..')) continue;
+      const destinations = [];
+      if (assetVirtual) destinations.push(path.join(root, 'assets', 'virtual', String(assetIndexId), ...relativeName));
+      if (assetMapToResources) destinations.push(path.join(root, 'resources', ...relativeName));
+      for (const destination of destinations) {
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.copyFileSync(source, destination);
+      }
+    }
+  }
+
+  const loggingFile = version.logging?.client?.file;
+  if (loggingFile?.url && loggingFile?.id) {
+    await writeFileVerified({
+      fetchImpl,
+      url: loggingFile.url,
+      dest: path.join(root, 'assets', 'log_configs', String(loggingFile.id)),
+      sha1: loggingFile.sha1 || '',
+      size: Number.isFinite(loggingFile.size) ? loggingFile.size : null,
+      label: 'Minecraft logging config',
+    });
+  }
 
   fs.writeFileSync(path.join(versionDir, `${versionId}.json`), JSON.stringify(version, null, 2), 'utf8');
   report('done', 1, 1);

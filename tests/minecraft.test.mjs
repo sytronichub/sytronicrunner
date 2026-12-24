@@ -94,13 +94,20 @@ function writeMinecraftFixture(gameDir) {
     inheritsFrom: baseId,
     mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
     arguments: { jvm: ['-DFabricMcEmu=net.minecraft.client.main.Main'], game: [] },
-    libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }],
+    libraries: [
+      { name: 'net.fabricmc:fabric-loader:0.16.0' },
+      {
+        name: 'com.example:lib:2.0.0',
+        downloads: { artifact: { path: 'com/example/lib/2.0.0/lib-2.0.0.jar' } },
+      },
+    ],
   };
   fs.writeFileSync(path.join(versions, loaderId, `${loaderId}.json`), JSON.stringify(loader));
   for (const relative of [
     'com/example/lib/1.0.0/lib-1.0.0.jar',
     'org/example/native/2.0.0/native-2.0.0.jar',
     'net/fabricmc/fabric-loader/0.16.0/fabric-loader-0.16.0.jar',
+    'com/example/lib/2.0.0/lib-2.0.0.jar',
   ]) {
     fs.mkdirSync(path.dirname(path.join(libraries, relative)), { recursive: true });
     fs.writeFileSync(path.join(libraries, relative), 'library');
@@ -155,6 +162,8 @@ test('Minecraft launch arguments merge Fabric inheritance, libraries, natives, a
   const classpath = modded.args[modded.args.indexOf('-cp') + 1];
   assert.match(classpath, /fabric-loader-0\.16\.0\.jar/);
   assert.match(classpath, /1\.20\.1\.jar/);
+  assert.match(classpath, /lib-2\.0\.0\.jar/, 'a child loader library overrides the older parent version');
+  assert.doesNotMatch(classpath, /lib-1\.0\.0\.jar/, 'the superseded parent library is not launched twice');
   assert.doesNotMatch(classpath, /not-windows/);
   assert.ok(modded.args.includes(`-Djava.library.path=${path.join(dataDir, 'minecraft-natives', 'mc-profile')}`));
   assert.ok(fs.existsSync(path.join(dataDir, 'minecraft-natives', 'mc-profile', 'lwjgl.dll')));
@@ -170,6 +179,7 @@ test('Minecraft launch arguments merge Fabric inheritance, libraries, natives, a
   assert.equal(clean.args.includes('net.minecraft.client.main.Main'), true);
   assert.equal(clean.args.includes('net.fabricmc.loader.impl.launch.knot.KnotClient'), false);
   assert.doesNotMatch(clean.args[clean.args.indexOf('-cp') + 1], /fabric-loader/);
+  assert.match(clean.args[clean.args.indexOf('-cp') + 1], /lib-1\.0\.0\.jar/, 'clean vanilla launch still uses the parent library');
   assert.equal(clean.args[clean.args.indexOf('--version') + 1], baseId);
 
   const offline = buildMinecraftLaunch({
@@ -281,6 +291,7 @@ test('Microsoft device-code login exchanges Microsoft to Xbox to Minecraft and v
   assert.equal(calls[1].body.RelyingParty, 'rp://api.minecraftservices.com/');
   assert.equal(calls[2].body.identityToken, 'XBL3.0 x=user-hash;xsts-token');
   assert.equal(result.account.name, 'Steve');
+  assert.equal(result.account.id, '01234567-89ab-cdef-0123-456789abcdef');
   assert.equal(result.accessToken, 'minecraft-token');
   assert.equal(result.refreshToken, 'refresh-token');
   assert.equal(result.xuid, 'xuid-42');
@@ -376,6 +387,8 @@ test('online downloader fetches manifest, client, libraries, natives, asset inde
     library: Buffer.from('library bytes'),
     native: Buffer.from('natives classifier bytes'),
     index: Buffer.from(JSON.stringify({
+      virtual: true,
+      map_to_resources: true,
       objects: {
         'minecraft/sounds/a.ogg': { hash: sha1(Buffer.from('asset one')), size: 9 },
         'minecraft/lang/en.json': { hash: sha1(Buffer.from('asset two')), size: 9 },
@@ -469,6 +482,8 @@ test('online downloader fetches manifest, client, libraries, natives, asset inde
     const hash = sha1(asset);
     assert.deepEqual(fs.readFileSync(path.join(gameDir, 'assets', 'objects', hash.slice(0, 2), hash)), asset);
   }
+  assert.deepEqual(fs.readFileSync(path.join(gameDir, 'assets', 'virtual', '5', 'minecraft', 'sounds', 'a.ogg')), bytes.assetOne);
+  assert.deepEqual(fs.readFileSync(path.join(gameDir, 'resources', 'minecraft', 'lang', 'en.json')), bytes.assetTwo);
   assert.ok(progress.some((entry) => entry.phase === 'libraries' && entry.total === 3));
   assert.ok(progress.some((entry) => entry.phase === 'assets' && entry.current === 2 && entry.total === 2));
   assert.ok(progress.some((entry) => entry.phase === 'done'));
@@ -585,4 +600,68 @@ test('Fabric mod base installs online from official meta APIs and becomes a list
     () => installMinecraftLoader({ loader: 'fabric', gameVersion: '1.20.1', gameDir: path.join(tempDir(t), 'missing'), fetchImpl }),
     /Install Minecraft 1\.20\.1 before installing fabric/,
   );
+});
+
+test('legacy versions receive auth_session and game_assets, use virtual assets, and add logging config when present', (t) => {
+  const gameDir = path.join(tempDir(t), '.minecraft');
+  const dataDir = path.join(tempDir(t), 'data');
+  const java = path.join(gameDir, 'fake-java.exe');
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.6.4'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.2.5'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'assets', 'indexes'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'assets', 'virtual', 'legacy'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'assets', 'log_configs'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'resources'), { recursive: true });
+  fs.writeFileSync(java, 'fake java');
+  fs.writeFileSync(path.join(gameDir, 'assets', 'indexes', 'legacy.json'), JSON.stringify({ virtual: true, objects: {} }));
+  fs.writeFileSync(path.join(gameDir, 'assets', 'indexes', 'pre-1.6.json'), JSON.stringify({ map_to_resources: true, objects: {} }));
+  fs.writeFileSync(path.join(gameDir, 'assets', 'log_configs', 'client-1.12.xml'), '<Configuration/>');
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.6.4', '1.6.4.jar'), 'client jar');
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.2.5', '1.2.5.jar'), 'client jar');
+  fs.writeFileSync(
+    path.join(gameDir, 'versions', '1.6.4', '1.6.4.json'),
+    JSON.stringify({
+      id: '1.6.4',
+      type: 'release',
+      mainClass: 'net.minecraft.client.main.Main',
+      minecraftArguments:
+        '--username ${auth_player_name} --session ${auth_session} --version ${version_name} --gameDir ${game_directory} --assetsDir ${game_assets}',
+      assetIndex: { id: 'legacy' },
+      downloads: { client: { path: '1.6.4/1.6.4.jar' } },
+      logging: {
+        client: { argument: '-Dlog4j.configurationFile=${path}', file: { id: 'client-1.12.xml' } },
+      },
+      libraries: [],
+    }),
+  );
+  fs.writeFileSync(
+    path.join(gameDir, 'versions', '1.2.5', '1.2.5.json'),
+    JSON.stringify({
+      id: '1.2.5',
+      type: 'release',
+      mainClass: 'net.minecraft.client.main.Main',
+      minecraftArguments: '${auth_player_name} ${auth_session} --gameDir ${game_directory} --assetsDir ${game_assets}',
+      assetIndex: { id: 'pre-1.6' },
+      downloads: { client: { path: '1.2.5/1.2.5.jar' } },
+      libraries: [],
+    }),
+  );
+  const session = { id: 'player-uuid', name: 'Player', accessToken: 'access-token', xuid: '' };
+  const profile = { id: 'legacy', minecraftDir: gameDir, minecraftVersion: '1.6.4', javaPath: java };
+  const legacy = buildMinecraftLaunch({ profile, dataDir, session, appVersion: '0.6.3' });
+  assert.equal(legacy.args[legacy.args.indexOf('--username') + 1], 'Player');
+  assert.equal(legacy.args[legacy.args.indexOf('--session') + 1], 'token:access-token:player-uuid');
+  assert.equal(legacy.args[legacy.args.indexOf('--assetsDir') + 1], path.join(gameDir, 'assets', 'virtual', 'legacy'));
+  assert.ok(legacy.args.includes(`-Dlog4j.configurationFile=${path.join(gameDir, 'assets', 'log_configs', 'client-1.12.xml')}`));
+
+  const old = buildMinecraftLaunch({
+    profile: { ...profile, minecraftVersion: '1.2.5' },
+    dataDir,
+    session,
+    appVersion: '0.6.3',
+  });
+  const oldMain = old.args.indexOf('net.minecraft.client.main.Main');
+  assert.equal(old.args[oldMain + 1], 'Player');
+  assert.equal(old.args[oldMain + 2], 'token:access-token:player-uuid');
+  assert.equal(old.args[old.args.indexOf('--assetsDir') + 1], path.join(gameDir, 'resources'));
 });

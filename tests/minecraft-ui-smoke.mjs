@@ -94,7 +94,7 @@ try {
   assert.deepEqual(await page.locator('#mc-download-loader option').allTextContents(), [
     'None — vanilla only',
     'Fabric (latest stable)',
-    'Quilt (latest stable)',
+    'Quilt (latest)',
     'Forge (latest)',
     'NeoForge (latest)',
   ]);
