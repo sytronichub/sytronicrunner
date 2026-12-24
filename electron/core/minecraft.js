@@ -393,27 +393,41 @@ export function readMinecraftDeployment(dataDir, profileId) {
   const file = deploymentFile(dataDir, profileId);
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (data && Array.isArray(data.files)) return data.files;
+    if (data && Array.isArray(data.files)) return { mods: data.files, resourcepacks: [], shaderpacks: [] };
+    if (data && data.groups) {
+      return {
+        mods: Array.isArray(data.groups.mods) ? data.groups.mods : [],
+        resourcepacks: Array.isArray(data.groups.resourcepacks) ? data.groups.resourcepacks : [],
+        shaderpacks: Array.isArray(data.groups.shaderpacks) ? data.groups.shaderpacks : [],
+      };
+    }
   } catch {
     /* no deployment */
   }
-  return [];
+  return { mods: [], resourcepacks: [], shaderpacks: [] };
 }
 
 export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = null) {
-  const modsDir = modsDirOverride || path.join(profile.minecraftDir || '', 'mods');
-  if (!modsDir || !fs.existsSync(modsDir) || !fs.statSync(modsDir).isDirectory()) {
-    fs.rmSync(deploymentFile(dataDir, profile.id), { force: true });
-    return 0;
-  }
+  const root = profile.minecraftDir || '';
+  const groups = readMinecraftDeployment(dataDir, profile.id);
+  const directories = {
+    mods: modsDirOverride || path.join(root, 'mods'),
+    resourcepacks: path.join(root, 'resourcepacks'),
+    shaderpacks: path.join(root, 'shaderpacks'),
+  };
   let removed = 0;
-  for (const name of readMinecraftDeployment(dataDir, profile.id)) {
-    if (!name || path.basename(name) !== name) continue;
-    try {
-      fs.rmSync(path.join(modsDir, name), { force: true });
-      removed += 1;
-    } catch {
-      /* ignore individual cleanup failure */
+  for (const kind of Object.keys(directories)) {
+    const dir = directories[kind];
+    if (dir && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+      for (const name of groups[kind] || []) {
+        if (!name || path.basename(name) !== name) continue;
+        try {
+          fs.rmSync(path.join(dir, name), { force: true });
+          removed += 1;
+        } catch {
+          /* ignore individual cleanup failure */
+        }
+      }
     }
   }
   fs.rmSync(deploymentFile(dataDir, profile.id), { force: true });
@@ -421,10 +435,13 @@ export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = nul
 }
 
 export function stageMinecraftMods({ dataDir, profile, mods }) {
-  const modsDir = path.join(profile.minecraftDir, 'mods');
-  fs.mkdirSync(modsDir, { recursive: true });
-  clearMinecraftDeployment(dataDir, profile, modsDir);
-  const files = [];
+  clearMinecraftDeployment(dataDir, profile);
+  const groups = { mods: [], resourcepacks: [], shaderpacks: [] };
+  const directories = {
+    mods: path.join(profile.minecraftDir, 'mods'),
+    resourcepacks: path.join(profile.minecraftDir, 'resourcepacks'),
+    shaderpacks: path.join(profile.minecraftDir, 'shaderpacks'),
+  };
   const enabled = mods.filter((mod) => mod.enabled);
   for (const mod of enabled) {
     const fileName = String(mod.fileName || '').trim();
@@ -432,12 +449,34 @@ export function stageMinecraftMods({ dataDir, profile, mods }) {
     const source = path.join(dataDir, 'library', profile.id, mod.id, fileName);
     if (!fs.existsSync(source)) throw new Error(`The jar for ${mod.name} is missing from the library.`);
     const managedName = `syt_${mod.id}__${fileName}`.replace(/[<>:"/\\|?*]/g, '_');
-    fs.copyFileSync(source, path.join(modsDir, managedName));
-    files.push(managedName);
+    const kind = mod.minecraftKind === 'resourcepack' ? 'resourcepacks' : mod.minecraftKind === 'shader' ? 'shaderpacks' : 'mods';
+    fs.mkdirSync(directories[kind], { recursive: true });
+    fs.copyFileSync(source, path.join(directories[kind], managedName));
+    groups[kind].push(managedName);
   }
   fs.mkdirSync(path.dirname(deploymentFile(dataDir, profile.id)), { recursive: true });
-  fs.writeFileSync(deploymentFile(dataDir, profile.id), JSON.stringify({ files }, null, 2));
-  return { staged: files.length, mode: 'copied' };
+  fs.writeFileSync(deploymentFile(dataDir, profile.id), JSON.stringify({ groups }, null, 2));
+  return { staged: Object.values(groups).reduce((sum, list) => sum + list.length, 0), mode: 'copied' };
+}
+
+/** Optional pack.mcmeta metadata for a resource pack zip. */
+export function parseMinecraftResourcePackMetadata(buffer, fileName = '') {
+  const fallback = {
+    name: path.basename(String(fileName || 'pack.zip')).replace(/\.zip$/i, '') || 'Resource pack',
+    author: '',
+    version: '',
+    description: '',
+    modId: '',
+  };
+  try {
+    const files = unzipSync(new Uint8Array(buffer), { filter: (file) => file.name === 'pack.mcmeta' });
+    if (!files['pack.mcmeta']) return fallback;
+    const data = JSON.parse(new TextDecoder().decode(files['pack.mcmeta']));
+    const description = typeof data?.pack?.description === 'string' ? data.pack.description : '';
+    return { ...fallback, description: String(description).replace(/§./g, '').slice(0, 500) };
+  } catch {
+    return fallback;
+  }
 }
 
 // --------------------------------------------------------- Minecraft JAR metadata

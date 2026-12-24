@@ -9,7 +9,7 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
   const app = useApp();
   const { t } = app;
   const profile = app.activeProfile;
-  const [busy, setBusy] = useState<'folder' | 'zip' | 'jar' | null>(null);
+  const [busy, setBusy] = useState<'folder' | 'zip' | 'jar' | 'resourcepack' | 'shader' | null>(null);
   if (!profile) return null;
   const isMinecraft = profile.presetId === 'minecraft';
 
@@ -37,11 +37,11 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const importJars = async () => {
+  const importMinecraft = async (kind: 'mod' | 'resourcepack' | 'shader') => {
     if (busy) return;
-    setBusy('jar');
+    setBusy(kind === 'mod' ? 'jar' : kind);
     try {
-      const result = await window.sytronic.importMinecraftMods(profile.id);
+      const result = await window.sytronic.importMinecraftMods(profile.id, kind);
       if (result.cancelled) return;
       const added = result.added?.length ?? 0;
       if (added > 0) {
@@ -71,7 +71,7 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
     >
       {isMinecraft ? (
         <div className="choice-list">
-          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importJars()}>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importMinecraft('mod')}>
             <span className="choice-icon">
               <FileArchive size={19} />
             </span>
@@ -80,6 +80,26 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
               <span>{t('addMods.minecraftBody')}</span>
             </span>
             <span className="choice-tail">{busy === 'jar' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importMinecraft('resourcepack')}>
+            <span className="choice-icon">
+              <FolderInput size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.resourcePackTitle')}</strong>
+              <span>{t('addMods.resourcePackBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'resourcepack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importMinecraft('shader')}>
+            <span className="choice-icon">
+              <FolderInput size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.shaderTitle')}</strong>
+              <span>{t('addMods.shaderBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'shader' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
           </button>
         </div>
       ) : (

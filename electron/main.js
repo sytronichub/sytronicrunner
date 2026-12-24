@@ -15,6 +15,7 @@ import {
 } from './core/update-installer.js';
 import { isMinecraftProfile, listMinecraftVersions } from './core/minecraft.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
+import { downloadMinecraftVersion, fetchMinecraftManifest } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -388,17 +389,44 @@ function registerIpc() {
     throw new Error('Choose a folder or zip archive.');
   });
 
-  handle('dialog:pick-minecraft-mods', async (profileId) => {
+  handle('dialog:pick-minecraft-mods', async (profileId, kind = 'mod') => {
+    const contentKind = ['mod', 'resourcepack', 'shader'].includes(kind) ? kind : 'mod';
+    const extension = contentKind === 'mod' ? 'jar' : 'zip';
+    const label = contentKind === 'mod' ? 'Minecraft mods' : contentKind === 'resourcepack' ? 'Minecraft resource packs' : 'Minecraft shader packs';
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Choose Minecraft mod JARs',
+      title: contentKind === 'mod' ? 'Choose Minecraft mod JARs' : contentKind === 'resourcepack' ? 'Choose Minecraft resource packs' : 'Choose Minecraft shader packs',
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Minecraft mods', extensions: ['jar'] }],
+      filters: [{ name: label, extensions: [extension] }],
     });
     if (result.canceled || result.filePaths.length === 0) return { cancelled: true };
-    return service.importMinecraftMods(profileId, result.filePaths);
+    return service.importMinecraftMods(profileId, result.filePaths, contentKind);
   });
 
   handle('minecraft:scan', (gameDir) => listMinecraftVersions(gameDir));
+
+  handle('minecraft:manifest', () => fetchMinecraftManifest());
+
+  handle('minecraft:download-version', async (input = {}) => {
+    const versionId = String(input.versionId || '');
+    const gameDir = String(input.gameDir || '');
+    if (!versionId) throw new Error('Choose a Minecraft version to download.');
+    if (!gameDir || !path.isAbsolute(gameDir)) throw new Error('Choose a Minecraft download folder first.');
+    let lastSent = 0;
+    const result = await downloadMinecraftVersion({
+      versionId,
+      gameDir,
+      onProgress: (progress) => {
+        const now = Date.now();
+        if (now - lastSent > 150 || progress.phase === 'done' || progress.current >= progress.total) {
+          lastSent = now;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('sytronic:minecraft-download-progress', progress);
+          }
+        }
+      },
+    });
+    return result;
+  });
 
   handle('minecraft:login-start', async () => {
     if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');

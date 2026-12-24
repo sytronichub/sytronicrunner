@@ -7,6 +7,8 @@ const CATEGORY_KEYS: Record<string, string> = {
   Accessories: 'category.accessories',
   Uncategorised: 'category.uncategorised',
   Minecraft: 'category.minecraft',
+  'Resource packs': 'category.resourcePacks',
+  'Shader packs': 'category.shaderPacks',
 };
 
 export function categoryLabel(t: AppModel['t'], category: string): string {

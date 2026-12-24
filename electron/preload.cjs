@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('sytronic', {
   onState: (callback) => subscribe('sytronic:state', callback),
   onCloseRequest: (callback) => subscribe('sytronic:close-request', () => callback()),
   onUpdateProgress: (callback) => subscribe('sytronic:update-progress', (progress) => callback(progress)),
+  onMinecraftDownloadProgress: (callback) => subscribe('sytronic:minecraft-download-progress', (progress) => callback(progress)),
   resolveCloseAction: (input) => invoke('close:resolve', input),
 
   pickExecutable: (options) => invoke('dialog:pick-executable', options),
@@ -29,7 +30,9 @@ contextBridge.exposeInMainWorld('sytronic', {
 
   launchProfile: (profileId, options) => invoke('launch:profile', profileId, options),
   scanMinecraftVersions: (gameDir) => invoke('minecraft:scan', gameDir),
-  importMinecraftMods: (profileId) => invoke('dialog:pick-minecraft-mods', profileId),
+  getMinecraftManifest: () => invoke('minecraft:manifest'),
+  downloadMinecraftVersion: (input) => invoke('minecraft:download-version', input),
+  importMinecraftMods: (profileId, kind) => invoke('dialog:pick-minecraft-mods', profileId, kind),
   startMinecraftLogin: () => invoke('minecraft:login-start'),
   pollMinecraftLogin: () => invoke('minecraft:login-poll'),
   openMinecraftLogin: () => invoke('minecraft:open-login'),

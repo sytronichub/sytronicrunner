@@ -40,6 +40,7 @@ export interface Mod {
   installedAt: string;
   source: 'sample' | 'local';
   fileName?: string;
+  minecraftKind?: 'mod' | 'resourcepack' | 'shader';
 }
 
 export interface ActivityEntry {
@@ -139,6 +140,26 @@ export interface MinecraftProfileInfo {
   skin: { state: string; url: string; dataUrl: string | null } | null;
 }
 
+export interface MinecraftManifestVersion {
+  id: string;
+  type: string;
+  url: string;
+  time: string | null;
+  releaseTime: string | null;
+}
+
+export interface MinecraftManifest {
+  latest: { release?: string; snapshot?: string };
+  versions: MinecraftManifestVersion[];
+}
+
+export interface MinecraftDownloadProgress {
+  phase: 'manifest' | 'client' | 'libraries' | 'asset-index' | 'assets' | 'done';
+  current: number;
+  total: number;
+  label?: string;
+}
+
 export type MinecraftLoginPoll =
   | { status: 'pending' | 'slow_down' | 'expired' | 'declined' }
   | { status: 'success'; account: MinecraftAccount };
@@ -188,12 +209,15 @@ export interface SytronicBridge {
   onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
 
   scanMinecraftVersions(gameDir: string): Promise<MinecraftVersionInfo[]>;
-  importMinecraftMods(profileId: string): Promise<ImportResult>;
+  importMinecraftMods(profileId: string, kind?: 'mod' | 'resourcepack' | 'shader'): Promise<ImportResult>;
   startMinecraftLogin(): Promise<MinecraftLoginPrompt>;
   pollMinecraftLogin(): Promise<MinecraftLoginPoll>;
   openMinecraftLogin(): Promise<boolean>;
   logoutMinecraft(): Promise<boolean>;
   getMinecraftProfile(): Promise<MinecraftProfileInfo>;
+  getMinecraftManifest(): Promise<MinecraftManifest>;
+  downloadMinecraftVersion(input: { versionId: string; gameDir: string }): Promise<{ versionId: string; gameDir: string }>;
+  onMinecraftDownloadProgress(callback: (progress: MinecraftDownloadProgress) => void): () => void;
 }
 
 declare global {

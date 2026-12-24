@@ -1,9 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { FolderOpen, LoaderCircle, Trash2 } from 'lucide-react';
 import { useApp } from '../app-context';
-import type { GameEdition, GameProfile, LoaderType, MinecraftVersionInfo, Preset } from '../types';
+import type {
+  GameEdition,
+  GameProfile,
+  LoaderType,
+  MinecraftDownloadProgress,
+  MinecraftManifest,
+  MinecraftVersionInfo,
+  Preset,
+} from '../types';
 import { basename, dirname, joinPath } from '../lib/format';
-import { ArtTile, Modal } from './ui';
+import { ArtTile, Modal, Spinner } from './ui';
 
 interface GameFormState {
   name: string;
@@ -84,6 +92,15 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [minecraftVersions, setMinecraftVersions] = useState<MinecraftVersionInfo[]>([]);
   const [minecraftScanError, setMinecraftScanError] = useState<string | null>(null);
   const [scanningMinecraft, setScanningMinecraft] = useState(false);
+  const [showDownloader, setShowDownloader] = useState(false);
+  const [manifest, setManifest] = useState<MinecraftManifest | null>(null);
+  const [manifestLoading, setManifestLoading] = useState(false);
+  const [manifestError, setManifestError] = useState<string | null>(null);
+  const [manifestSearch, setManifestSearch] = useState('');
+  const [downloadVersionId, setDownloadVersionId] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<MinecraftDownloadProgress | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const isSample = profile?.presetId === 'sample';
   const isMinecraft = form.presetId === 'minecraft';
 
@@ -116,6 +133,57 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     // Scan once when editing an existing Minecraft profile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    return window.sytronic.onMinecraftDownloadProgress((progress) => setDownloadProgress(progress));
+  }, []);
+
+  const openDownloader = async () => {
+    if (showDownloader) {
+      setShowDownloader(false);
+      return;
+    }
+    setShowDownloader(true);
+    setDownloadError(null);
+    if (manifest) return;
+    setManifestLoading(true);
+    setManifestError(null);
+    try {
+      const loaded = await window.sytronic.getMinecraftManifest();
+      setManifest(loaded);
+      const preferred = loaded.latest?.release || loaded.versions.find((version) => version.type === 'release')?.id || loaded.versions[0]?.id || '';
+      setDownloadVersionId(preferred);
+    } catch (caught) {
+      setManifestError(app.cleanError(caught));
+    } finally {
+      setManifestLoading(false);
+    }
+  };
+
+  const downloadMinecraft = async () => {
+    if (downloading || !downloadVersionId || !form.minecraftDir.trim()) return;
+    setDownloading(true);
+    setDownloadError(null);
+    setDownloadProgress(null);
+    try {
+      const result = await window.sytronic.downloadMinecraftVersion({
+        versionId: downloadVersionId,
+        gameDir: form.minecraftDir,
+      });
+      await scanMinecraft(result.gameDir);
+      setForm((current) => ({ ...current, minecraftVersion: result.versionId }));
+      setShowDownloader(false);
+      app.toast(
+        t('minecraft.downloadComplete'),
+        t('minecraft.downloadCompleteDetail', { version: result.versionId }),
+        'success',
+      );
+    } catch (caught) {
+      setDownloadError(app.cleanError(caught));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const update = <K extends keyof GameFormState>(key: K, value: GameFormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -295,6 +363,24 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const minecraftModBases = minecraftVersions.filter((version) => version.loader !== 'vanilla');
   const minecraftVanillaVersions = minecraftVersions.filter((version) => version.loader === 'vanilla');
   const selectedMinecraftVersion = minecraftVersions.find((version) => version.id === form.minecraftVersion) || null;
+  const manifestVersions = (manifest?.versions || []).filter((version) => {
+    const query = manifestSearch.trim().toLowerCase();
+    return !query || version.id.toLowerCase().includes(query) || version.type.toLowerCase().includes(query);
+  });
+  const downloadPercent = downloadProgress && downloadProgress.total > 0
+    ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
+    : 0;
+  const downloadPhaseLabel = downloadProgress
+    ? downloadProgress.phase === 'client'
+      ? t('minecraft.downloadPhaseClient')
+      : downloadProgress.phase === 'libraries'
+        ? t('minecraft.downloadPhaseLibraries')
+        : downloadProgress.phase === 'assets'
+          ? t('minecraft.downloadPhaseAssets')
+          : downloadProgress.phase === 'done'
+            ? t('minecraft.downloadPhaseDone')
+            : t('minecraft.downloadPhaseManifest')
+    : '';
   const footer = (
     <>
       {profile ? (
@@ -498,6 +584,117 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                 </p>
               ) : null}
               {minecraftScanError ? <p className="field-help field-help--error">{minecraftScanError}</p> : null}
+            </div>
+
+            <div className="form-field">
+              <div className="field-label-row">
+                <span className="field-label">{t('minecraft.downloadTitle')}</span>
+                <button
+                  type="button"
+                  className="text-link"
+                  disabled={downloading}
+                  onClick={() => void openDownloader()}
+                >
+                  {showDownloader ? t('minecraft.downloadClose') : t('minecraft.downloadOpen')}
+                </button>
+              </div>
+              {showDownloader ? (
+                <div className="minecraft-downloader">
+                  <p className="field-help">{t('minecraft.downloadIntro')}</p>
+                  <label className="field-label" htmlFor="mc-download-dir">
+                    {t('minecraft.downloadLocation')}
+                  </label>
+                  <div className="path-input-row">
+                    <input
+                      id="mc-download-dir"
+                      className="text-input path-input"
+                      value={form.minecraftDir}
+                      onChange={(event) => update('minecraftDir', event.target.value)}
+                      placeholder="C:\Users\You\AppData\Roaming\.minecraft"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={downloading}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-compact"
+                      disabled={downloading}
+                      onClick={chooseMinecraftFolder}
+                    >
+                      <FolderOpen size={14} />
+                      <span>{t('common.browse')}</span>
+                    </button>
+                  </div>
+                  <p className="field-help">{t('minecraft.downloadLocationHelp')}</p>
+
+                  {manifestLoading ? (
+                    <p className="field-help minecraft-download-status">
+                      <Spinner size={13} /> {t('minecraft.downloadLoadingManifest')}
+                    </p>
+                  ) : manifestError ? (
+                    <div className="form-error" role="alert">{manifestError}</div>
+                  ) : manifest ? (
+                    <>
+                      <input
+                        id="mc-download-search"
+                        className="text-input"
+                        value={manifestSearch}
+                        onChange={(event) => setManifestSearch(event.target.value)}
+                        placeholder={t('minecraft.downloadSearch')}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={downloading}
+                      />
+                      <select
+                        id="mc-download-version"
+                        className="text-input minecraft-download-list"
+                        size={7}
+                        value={downloadVersionId}
+                        onChange={(event) => setDownloadVersionId(event.target.value)}
+                        disabled={downloading}
+                      >
+                        {manifestVersions.map((version) => (
+                          <option key={version.id} value={version.id}>
+                            {version.id} · {version.type}
+                            {version.releaseTime ? ` · ${version.releaseTime.slice(0, 10)}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="minecraft-download-actions">
+                        <button
+                          id="mc-download-start"
+                          type="button"
+                          className="btn btn-primary btn-compact"
+                          disabled={downloading || !downloadVersionId || !form.minecraftDir.trim()}
+                          onClick={() => void downloadMinecraft()}
+                        >
+                          {downloading ? <Spinner size={13} /> : null}
+                          <span>{downloading ? t('minecraft.downloading') : t('minecraft.downloadButton')}</span>
+                        </button>
+                        {downloading && downloadProgress ? (
+                          <span className="minecraft-download-status">
+                            {downloadPhaseLabel} {downloadProgress.current}/{downloadProgress.total} ({downloadPercent}%)
+                          </span>
+                        ) : null}
+                      </div>
+                      {downloading ? (
+                        <div
+                          className="update-progress minecraft-download-progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={downloadPercent}
+                        >
+                          <span style={{ width: `${downloadPercent}%` }} />
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {downloadError ? (
+                    <div className="form-error" role="alert">{downloadError}</div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div className="form-field">

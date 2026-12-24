@@ -18,6 +18,7 @@ import {
   clearMinecraftDeployment,
   isMinecraftProfile,
   parseMinecraftModMetadata,
+  parseMinecraftResourcePackMetadata,
   readMinecraftDeployment,
   stageMinecraftMods,
 } from './minecraft.js';
@@ -31,7 +32,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.0', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.1', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -268,26 +269,41 @@ export class RunnerService extends EventEmitter {
     return result;
   }
 
-  importMinecraftMods(profileId, sourcePaths) {
+  importMinecraftMods(profileId, sourcePaths, kind = 'mod') {
     const profile = this.profile(profileId);
     if (!isMinecraftProfile(profile)) throw new Error('JAR mods can only be added to a Minecraft profile.');
     this.ensureNotRunning(profileId);
+    const contentKind = ['mod', 'resourcepack', 'shader'].includes(kind) ? kind : 'mod';
+    const expectedExtension = contentKind === 'mod' ? '.jar' : '.zip';
     const paths = Array.isArray(sourcePaths) ? sourcePaths : [];
     const added = [];
     const now = new Date().toISOString();
     try {
       for (const sourcePath of paths) {
         const source = path.resolve(String(sourcePath || ''));
-        if (path.extname(source).toLowerCase() !== '.jar') throw new Error('Choose Minecraft .jar mod files.');
+        if (path.extname(source).toLowerCase() !== expectedExtension) {
+          throw new Error(contentKind === 'mod' ? 'Choose Minecraft .jar mod files.' : 'Choose Minecraft .zip resource or shader packs.');
+        }
         const stat = fs.statSync(source);
         if (!stat.isFile()) throw new Error('A selected Minecraft mod is not a file.');
         if (stat.size > 256 * 1024 * 1024) throw new Error('A Minecraft mod is larger than 256 MB.');
         const buffer = fs.readFileSync(source);
-        const metadata = parseMinecraftModMetadata(buffer, path.basename(source));
+        const originalName = path.basename(source);
+        const metadata =
+          contentKind === 'mod'
+            ? parseMinecraftModMetadata(buffer, originalName)
+            : contentKind === 'resourcepack'
+              ? parseMinecraftResourcePackMetadata(buffer, originalName)
+              : {
+                  name: originalName.replace(/\.zip$/i, ''),
+                  author: '',
+                  version: '',
+                  description: '',
+                };
         const id = makeId('mod');
         const dest = path.join(this.dataDir, 'library', profileId, id);
         fs.mkdirSync(dest, { recursive: true });
-        const fileName = path.basename(source);
+        const fileName = originalName;
         fs.writeFileSync(path.join(dest, fileName), buffer);
         const mod = {
           id,
@@ -295,12 +311,13 @@ export class RunnerService extends EventEmitter {
           name: clampText(metadata.name, 80) || 'Imported mod',
           author: clampText(metadata.author, 60),
           version: clampText(metadata.version, 24),
-          category: 'Minecraft',
+          category: contentKind === 'mod' ? 'Minecraft' : contentKind === 'resourcepack' ? 'Resource packs' : 'Shader packs',
           description: clampText(metadata.description, 500),
           enabled: false,
           sizeBytes: stat.size,
           fileCount: 1,
           fileName,
+          minecraftKind: contentKind,
           installedAt: now,
           source: 'local',
         };
@@ -345,7 +362,7 @@ export class RunnerService extends EventEmitter {
     const profile = this.profile(mod.profileId);
     this.ensureNotRunning(profile.id);
     const hadDeployment = isMinecraftProfile(profile)
-      ? readMinecraftDeployment(this.dataDir, profile.id).length > 0
+      ? Object.values(readMinecraftDeployment(this.dataDir, profile.id)).some((files) => files.length > 0)
       : Boolean(readDeployment(this.dataDir, profile.id));
     mod.enabled = Boolean(enabled);
     this.store.log('mod', mod.enabled ? 'Mod armed' : 'Mod disarmed', `${mod.name} · ${profile.name}`);
@@ -372,7 +389,7 @@ export class RunnerService extends EventEmitter {
     const profile = this.profile(mod.profileId);
     this.ensureNotRunning(profile.id);
     const hadDeployment = isMinecraftProfile(profile)
-      ? readMinecraftDeployment(this.dataDir, profile.id).length > 0
+      ? Object.values(readMinecraftDeployment(this.dataDir, profile.id)).some((files) => files.length > 0)
       : Boolean(readDeployment(this.dataDir, profile.id));
     if (hadDeployment) {
       if (isMinecraftProfile(profile)) clearMinecraftDeployment(this.dataDir, profile);
