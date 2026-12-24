@@ -69,7 +69,7 @@ export function createSeedWorkspace({ dataDir, resourcesDir }) {
   }
 
   return {
-    version: 4,
+    version: 5,
     createdAt: hoursAgo(24 * 7),
     activeProfileId: profile.id,
     profiles: [profile],

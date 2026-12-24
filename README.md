@@ -12,7 +12,7 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 ## What it does
 
-- **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves. Every new profile also records whether it is the **China edition** or **International edition**; the choice is shown beside the loader family.
+- **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves. Every real profile records one of three editions: **China**, **International**, or **Not edition-specific** (the default). The choice is shown beside the loader family.
 - **User-chosen paths:** point a profile at its executable, a 3DMigoto loader folder, or an XXMI / custom launcher executable. Paths can be typed or picked with the native folder picker.
 - **Game images:** known presets (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves) use bundled storefront game icons. For other games, adding or updating a profile extracts the icon embedded in its game `.exe` and uses it in the sidebar and launch panel. If neither is available, the generated geometric tile remains as a fallback.
 - **Local imports only:** import a mod folder or a `.zip` archive from this PC. A parent folder containing several mod folders also works, as does a zip pack of mod folders. Nothing is fetched from the web.
@@ -23,14 +23,14 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 - **System tray:** Sytronic Runner starts with a tray icon. Its right-click menu has **Open Sytronic Runner Window** and **Exit**.
 - **Close prompt:** by default, closing the window asks whether to **Minimize to tray** or **Exit application**, with a **Remember this choice** checkbox. **Settings → When closing the window** can also set **Ask every time**, **Minimize to tray**, or **Exit application** directly.
 - **Five languages:** English, 简体中文, 繁體中文, 日本語, and 한국어. Sytronic Runner follows the Windows display language automatically by default; unsupported languages fall back to English. **Settings → Language** lets you override it at any time.
-- **Optional update check:** **Settings → Updates** asks GitHub Releases for the latest public version of this repository, compares it with the installed version, and links to the release page. Nothing is downloaded or installed automatically.
+- **In-app updates:** **Settings → Updates** checks GitHub Releases and, when a newer release with a verified package exists, downloads it with progress, verifies its SHA-256, replaces the application files while keeping `data`, and restarts the app. Nothing is checked, downloaded, or installed without pressing a button.
 - **Local-first:** no remote mod discovery, no telemetry, and no background network checks.
 
 ## Quick start
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.4.1-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.5.0-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -62,7 +62,7 @@ npm test                  # backend, i18n, and update-check unit tests
 npm run test:ui           # real Electron UI smoke test (needs a desktop session)
 npm run test:tray         # tray icon, close prompt, Remember choice, silent tray/exit
 npm run test:i18n         # system-language detection + manual switching in the UI
-npm run test:update-ui    # updates panel: available release, up-to-date, release link, failure
+npm run test:update-ui    # updates panel: available release, install button, release link, up-to-date, failure
 npm run test:all          # all five test groups
 npm run typecheck
 npm run package           # portable folder + zip in release/
@@ -133,10 +133,12 @@ While a profile is running, its profile and mod controls are locked. Close the g
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.4.1` matches the `v0.4.1` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.5.0` matches the `v0.5.0` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
-- When a newer release exists, the panel shows its version and publication date, plus **Open release on GitHub**. Only release URLs under `https://github.com/sytronichub/sytronicrunner/releases` are opened. The release page is the only place a download happens; the app never downloads or runs an installer itself.
-- Checking is manual. The app makes no network request for updates at startup or in the background. Pressing the button sends no profile, MOD, or machine data — just a normal GitHub API request with the app version in its User-Agent.
+- When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
+- If a release has no verified zip asset or no `SHA-256: ...` line in its notes, the install button is hidden and only the release page link is offered. Only GitHub release pages under `https://github.com/sytronichub/sytronicrunner/releases` and zip downloads under `https://github.com/sytronichub/sytronicrunner/releases/download/` are accepted.
+- Checking and installing are manual. The app makes no network request for updates at startup or in the background. The check sends no profile, MOD, or machine data — only a normal GitHub request with the app version in its User-Agent. The update download happens only after you press the update button.
+- If replacing files fails (for example, the install folder is not writable), the helper writes a log to `%TEMP%\sytronic-runner-update\<version>\apply-update.log` and tries to relaunch the existing installation.
 - GitHub API failures (offline, rate limit, no stable release yet) are shown inline in Settings and never block the rest of the app.
 
 ## Local-first by design
@@ -144,12 +146,12 @@ While a profile is running, its profile and mod controls are locked. Close the g
 This version intentionally has no online mod resource feature:
 
 - No Workshop page, resource catalog, feed URL, source management, or download queue.
-- No remote mod download, checksum-receipt, or remote-install code in the Electron main process or preload API.
-- The only optional outbound request is the GitHub release check described above. It runs only after you press **Check for updates** in Settings; there is no telemetry and no background update timer.
+- No remote MOD download, checksum-receipt, or remote-install code in the Electron main process or preload API. The only remote install is Sytronic Runner's own checksum-verified application update described above.
+- Optional outbound requests are the GitHub release check and, if you press the update button, the release zip download. There is no telemetry and no background update timer.
 - No bundled downloadable asset archives. The only bundled files are the sample workspace data, the harmless demo executable, icons, and application source.
-- The renderer's CSP does not allow connecting to remote origins. Release metadata and opening the validated GitHub release link are handled by the main process.
+- The renderer's CSP does not allow connecting to remote origins. Release metadata, the validated update download, and opening the release link are handled by the main process.
 
-Upgrading an older workspace is automatic. Profiles and locally stored mods are kept. Old download records, feed sources, and download/catalog activity entries are removed; old download metadata never returns. Version 3 added the language setting and the three-way close behavior. Version 4 (the current schema) adds a China / International edition to every real game profile and removes placeholder author and version values from older local MOD imports. An old workspace that only had the old default close behavior starts with **Ask every time** and the system language. Cached archive files that may already exist in a legacy `downloads` folder are not silently deleted; you can remove that folder yourself if you no longer need it.
+Upgrading an older workspace is automatic. Profiles and locally stored mods are kept. Old download records, feed sources, and download/catalog activity entries are removed; old download metadata never returns. Version 3 added the language setting and the three-way close behavior. Version 4 added game editions and removed placeholder author and version values from older local MOD imports. Version 5 (the current schema) makes **Not edition-specific** the default for game editions while keeping any existing China / International choice. An old workspace that only had the old default close behavior starts with **Ask every time** and the system language. Cached archive files that may already exist in a legacy `downloads` folder are not silently deleted; you can remove that folder yourself if you no longer need it.
 
 ## Where things live
 
@@ -157,7 +159,7 @@ The default data folder is `data` beside the executable for the portable build (
 
 | Path | Contents |
 | --- | --- |
-| `workspace.json` | Profiles (including edition), library metadata, activity, and settings (schema version 4). |
+| `workspace.json` | Profiles (including edition), library metadata, activity, and settings (schema version 5). |
 | `library/<profileId>/<modId>/` | App-owned copy of each locally imported mod. |
 | `deploy/<profileId>.json` | Managed staging record used to clean up safely. |
 | `icons/<profileId>.png` | Icon extracted from the profile's game executable. |
@@ -165,7 +167,7 @@ The default data folder is `data` beside the executable for the portable build (
 | `runtime/tray.ico` (`.png` on non-Windows) | Runtime copy of the tray icon so Electron can load it outside the asar archive. |
 | `demo-game/` | Copy of the harmless sample executable and its `Mods` folder, created at first run. |
 
-No telemetry is sent. Sytronic Runner has no built-in facility to download, publish, or install remote content; the manual update check only reads public release metadata from GitHub.
+No telemetry is sent. Sytronic Runner has no built-in facility to download or publish MOD content. The only application download is the optional, user-started in-app update from this repository's GitHub Releases, verified with SHA-256 before it is applied.
 
 ## Safety and limitations
 
@@ -201,7 +203,9 @@ electron/
     archive.js            Safe zip/folder reading and mod unit detection
     profiles.js           Profile validation and loader resolution
     store.js / seeds.js   Versioned workspace persistence and first-run samples
-    updates.js            GitHub release metadata check and release-link validation
+    updates.js            GitHub release metadata check, checksum parsing, Atom fallback, URL validation
+    update-installer.js   Verified streaming download + prepares the post-exit helper
+    apply-update.ps1      PowerShell helper: replace app files (not data) and relaunch
 resources/
   demo-game/              Tiny C# demo launcher (6 second session)
   preset-icons/           Game icons for the four known presets (+ source notes)
@@ -226,10 +230,11 @@ tests/
   backend.test.mjs        12 unit/integration tests
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
+  update-installer.test.mjs  4 download-verification and PowerShell-helper tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages
-  update-ui-smoke.mjs     Updates panel against a local fake GitHub feed
+  update-ui-smoke.mjs     Updates panel against a local fake GitHub feed, including the install button
 ```
 
 ## Screenshots
@@ -239,7 +244,7 @@ tests/
 | ![Library](docs/screenshots/library.png) | ![Add mods](docs/screenshots/add-mods.png) |
 | **Library:** one row per mod, switches arm entries for the next launch. | **Add mods:** imports only from a local folder or `.zip`. |
 | ![Add a game](docs/screenshots/add-game.png) | ![Settings](docs/screenshots/settings.png) |
-| **Add a game:** presets fill labels and loader family; pick China or International edition and your own paths. | **Settings:** storage, language, close behavior, launch behavior, updates, and safety notes. |
+| **Add a game:** presets fill labels and loader family; pick China, International, or Not edition-specific and your own paths. | **Settings:** storage, language, close behavior, launch behavior, updates, and safety notes. |
 | ![Close prompt](docs/screenshots/close-prompt.png) | ![Simplified Chinese settings](docs/screenshots/zh-CN-settings.png) |
 | **Close prompt:** choose tray or exit, with an optional Remember this choice. | **简体中文:** the UI follows a Chinese system language automatically. |
 

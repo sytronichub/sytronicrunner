@@ -2,7 +2,6 @@ import path from 'node:path';
 import { ensureDir, readJson, writeJsonAtomic, clone } from './util.js';
 import { createSeedWorkspace } from './seeds.js';
 import { LANGUAGE_SETTINGS, SUPPORTED_LANGUAGES } from '../../shared/i18n.js';
-import { editionForExe, presetById } from './presets.js';
 
 /**
  * Bring any existing workspace forward to the local-only format.
@@ -12,8 +11,9 @@ import { editionForExe, presetById } from './presets.js';
  * Old mods that were installed from a download are still local copies, so they
  * become ordinary local library entries. The legacy cached files, if present,
  * are left on disk rather than silently deleted.
- * Version 4 adds the game edition to profiles and drops placeholder author and
- * version values from older local imports.
+ * Version 4 added the game edition to profiles and dropped placeholder author
+ * and version values from older local imports. Version 5 makes "not
+ * edition-specific" the default edition.
  */
 export function normalizeWorkspace(input) {
   const now = new Date().toISOString();
@@ -43,10 +43,9 @@ export function normalizeWorkspace(input) {
   const rawProfiles = Array.isArray(input?.profiles) ? input.profiles : [];
   const profiles = rawProfiles.map((raw) => {
     const isSample = Boolean(raw?.isSample || raw?.presetId === 'sample');
-    let edition = raw?.edition === 'cn' || raw?.edition === 'global' ? raw.edition : null;
-    if (!isSample && !edition) {
-      edition = editionForExe(presetById(raw?.presetId || 'custom'), raw?.exePath) || 'global';
-    }
+    const edition = raw?.edition === 'cn' || raw?.edition === 'global' || raw?.edition === 'unspecified'
+      ? raw.edition
+      : 'unspecified';
     return { ...raw, edition: isSample ? null : edition };
   });
   const language = LANGUAGE_SETTINGS.includes(input?.settings?.language) ? input.settings.language : null;
@@ -66,7 +65,7 @@ export function normalizeWorkspace(input) {
   }
 
   return {
-    version: 4,
+    version: 5,
     createdAt: input?.createdAt || now,
     activeProfileId:
       profiles.some((profile) => profile.id === input?.activeProfileId)
@@ -101,7 +100,7 @@ export class WorkspaceStore {
       // Persist the migration once so removed download/feed state cannot
       // reappear when the workspace is next read.
       if (
-        existing.version !== 4 ||
+        existing.version !== 5 ||
         'downloads' in existing ||
         'sources' in existing ||
         !['ask', 'tray', 'exit'].includes(existing?.settings?.closeBehavior) ||

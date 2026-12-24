@@ -87,7 +87,7 @@ test('new workspaces are local-only and clearly labelled as samples', (t) => {
   assert.equal(JSON.stringify(snapshot).includes('"catalog"'), false);
   assert.equal(JSON.stringify(snapshot).includes('activeDownloads'), false);
 
-  assert.equal(snapshot.workspace.version, 4);
+  assert.equal(snapshot.workspace.version, 5);
   assert.equal(snapshot.workspace.activeProfileId, 'demo-profile');
   assert.equal(snapshot.workspace.profiles.length, 1);
   assert.equal(snapshot.workspace.profiles[0].isSample, true);
@@ -141,7 +141,7 @@ test('legacy workspaces keep profiles and local mods but drop download and feed 
   fs.writeFileSync(path.join(dataDir, 'workspace.json'), JSON.stringify(legacy));
 
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  assert.equal(store.state.version, 4);
+  assert.equal(store.state.version, 5);
   assert.equal(store.state.profiles.length, 2);
   assert.equal(store.state.activeProfileId, 'old-profile');
   assert.deepEqual(store.state.mods.map((mod) => mod.id), ['workshop-mod', 'sample-mod', 'local-mod']);
@@ -150,7 +150,7 @@ test('legacy workspaces keep profiles and local mods but drop download and feed 
   assert.equal(store.state.mods[1].source, 'sample');
   assert.equal(store.state.mods[2].author, '', 'legacy placeholder authors are cleared');
   assert.equal(store.state.mods[2].version, '', 'legacy placeholder versions are cleared');
-  assert.equal(store.state.profiles.every((profile) => profile.edition === 'global'), true);
+  assert.equal(store.state.profiles.every((profile) => profile.edition === 'unspecified'), true);
   assert.deepEqual(store.state.activity.map((entry) => entry.id), ['a2', 'a4']);
   assert.equal('downloads' in store.state, false);
   assert.equal('sources' in store.state, false);
@@ -158,7 +158,7 @@ test('legacy workspaces keep profiles and local mods but drop download and feed 
   assert.equal(store.state.settings.closeBehavior, 'ask');
   assert.equal(store.state.settings.language, 'system');
   const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'workspace.json'), 'utf8'));
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
   assert.equal('downloads' in saved, false);
   assert.equal('sources' in saved, false);
 
@@ -210,7 +210,7 @@ test('known games prefer their bundled game image; custom games have no bundled 
   const snapshot = service.snapshot();
   const preset = snapshot.presets.find((item) => item.id === 'genshin');
   const saved = snapshot.workspace.profiles.find((item) => item.id === profile.id);
-  assert.equal(saved.edition, 'global', 'GenshinImpact.exe implies the international edition');
+  assert.equal(saved.edition, 'unspecified', 'new profiles default to not edition-specific');
   assert.ok(preset.iconDataUrl.startsWith('data:image/png;base64,'));
   assert.equal(saved.imageDataUrl, preset.iconDataUrl);
   assert.equal(saved.iconDataUrl, undefined, 'main process owns executable icon extraction');
@@ -225,10 +225,10 @@ test('known games prefer their bundled game image; custom games have no bundled 
   });
   const customSaved = service.snapshot().workspace.profiles.find((item) => item.id === custom.id);
   assert.equal(customSaved.imageDataUrl, null);
-  assert.equal(customSaved.edition, 'global');
+  assert.equal(customSaved.edition, 'unspecified');
 });
 
-test('game editions persist and Chinese Genshin executable names infer the China edition', (t) => {
+test('game editions persist for China, international, and not edition-specific profiles', (t) => {
   const { service } = makeServices(t);
   const dir = makeTempDir(t);
   const globalExe = path.join(dir, 'GenshinImpact.exe');
@@ -245,11 +245,20 @@ test('game editions persist and Chinese Genshin executable names infer the China
   const cn = service.addProfile({
     name: 'Genshin CN',
     presetId: 'genshin',
+    edition: 'cn',
     exePath: cnExe,
     loaderType: '3dmigoto',
     loaderDir,
   });
-  assert.equal(cn.edition, 'cn', 'YuanShen.exe implies the China edition');
+  assert.equal(cn.edition, 'cn');
+  const plain = service.addProfile({
+    name: 'Plain Game',
+    presetId: 'genshin',
+    exePath: globalExe,
+    loaderType: '3dmigoto',
+    loaderDir,
+  });
+  assert.equal(plain.edition, 'unspecified', 'the default edition is not edition-specific');
   const global = service.addProfile({
     name: 'Star Rail Global',
     presetId: 'starrail',
@@ -380,7 +389,7 @@ test('profile validation finds a 3DMigoto loader and rejects bad input', (t) => 
   assert.equal(record.loaderPath, path.join(loaderDir, '3DMigoto Loader.exe'));
   assert.equal(record.modsDir, path.join(loaderDir, 'Mods'));
   assert.equal(record.loaderFamily, 'GIMI');
-  assert.equal(record.edition, 'global', 'new profiles default to the international edition when the API omits one');
+  assert.equal(record.edition, 'unspecified', 'new profiles default to not edition-specific');
   assert.throws(() => buildProfileRecord({ name: 'Bad', exePath: path.join(dir, 'missing.exe'), loaderType: 'custom' }), /not found/i);
   assert.throws(() => buildProfileRecord({ name: '', exePath: game, loaderType: 'custom' }), /name/i);
 });

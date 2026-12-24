@@ -1,4 +1,4 @@
-import { useContext, type ComponentType } from 'react';
+import type { ComponentType } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -11,14 +11,12 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { AppContext, useApp, type ToastItem } from '../app-context';
+import { useApp, type ToastItem } from '../app-context';
 import { editionLabel } from '../lib/display';
 import type { Page } from '../types';
 import { Logo, ProfileIcon } from './ui';
 
 export function TitleBar() {
-  const app = useContext(AppContext);
-  const caption = app ? app.t('titlebar.caption') : 'LOCAL MOD LAUNCHER';
   return (
     <div className="titlebar drag-region">
       <div className="titlebar-brand">
@@ -27,7 +25,6 @@ export function TitleBar() {
         <span className="brand-rule" />
         <span className="brand-light">RUNNER</span>
       </div>
-      <div className="titlebar-caption">{caption}</div>
       <div className="titlebar-control-space" />
     </div>
   );

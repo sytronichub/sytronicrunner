@@ -189,17 +189,6 @@ code {
   color: #8d959b;
 }
 
-.titlebar-caption {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.13em;
-  color: #5e676e;
-  white-space: nowrap;
-}
-
 .titlebar-control-space {
   width: 138px;
   margin-left: auto;
@@ -1990,6 +1979,13 @@ code {
   gap: 10px 16px;
 }
 
+.update-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .update-result-copy {
   display: flex;
   flex-direction: column;
@@ -2015,6 +2011,66 @@ code {
 
 .update-result--error strong {
   font-weight: 550;
+}
+
+.update-result--downloading {
+  display: block;
+}
+
+.update-progress-copy {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.update-progress-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #2b3133;
+}
+
+.update-progress-copy span {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: #8b9092;
+  white-space: nowrap;
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 4px;
+  margin-top: 9px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #e9e5dc;
+}
+
+.update-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+
+.update-progress-track.is-indeterminate span {
+  width: 35% !important;
+  animation: update-progress-indeterminate 1.1s ease-in-out infinite;
+}
+
+@keyframes update-progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+.update-result--installing {
+  color: #4f5b60;
 }
 
 .about-panel {
@@ -2963,10 +3019,6 @@ code {
 }
 
 @media (max-width: 1140px) {
-  .titlebar-caption {
-    display: none;
-  }
-
   .dashboard-grid {
     grid-template-columns: minmax(0, 1.35fr) minmax(272px, 1fr);
   }

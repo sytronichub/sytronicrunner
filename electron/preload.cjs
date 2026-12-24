@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('sytronic', {
   bootstrap: () => invoke('bootstrap'),
   onState: (callback) => subscribe('sytronic:state', callback),
   onCloseRequest: (callback) => subscribe('sytronic:close-request', () => callback()),
+  onUpdateProgress: (callback) => subscribe('sytronic:update-progress', (progress) => callback(progress)),
   resolveCloseAction: (input) => invoke('close:resolve', input),
 
   pickExecutable: (options) => invoke('dialog:pick-executable', options),
@@ -32,4 +33,5 @@ contextBridge.exposeInMainWorld('sytronic', {
   openDataFolder: () => invoke('app:open-data-folder'),
   checkForUpdates: () => invoke('updates:check'),
   openUpdateRelease: (url) => invoke('updates:open-release', url),
+  installUpdate: (version) => invoke('updates:install', version),
 });

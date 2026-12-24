@@ -25,9 +25,11 @@ const server = http.createServer((request, response) => {
         name: 'Sytronic Runner 99.0.0',
         html_url: 'https://github.com/sytronichub/sytronicrunner/releases/tag/v99.0.0',
         published_at: '2026-12-25T10:00:00Z',
+        body: `SHA-256: ${'a'.repeat(64)}`,
         assets: [
           {
             name: 'Sytronic-Runner-99.0.0-win-x64.zip',
+            size: 12345,
             browser_download_url:
               'https://github.com/sytronichub/sytronicrunner/releases/download/v99.0.0/Sytronic-Runner-99.0.0-win-x64.zip',
           },
@@ -92,6 +94,7 @@ try {
   await page.locator('#check-updates').click();
   await page.waitForSelector('.update-result--available', { timeout: 15_000 });
   assert.match(await page.locator('.update-result--available').innerText(), /Version 99\.0\.0 is available\./);
+  assert.equal((await page.locator('#install-update').innerText()).trim(), 'Update to 99.0.0');
   assert.equal(requests, 1);
   assert.equal(seen[0].url, feedPath);
   assert.equal(seen[0].accept, 'application/vnd.github+json');

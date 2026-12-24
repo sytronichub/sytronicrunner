@@ -117,7 +117,8 @@ try {
   await page.locator('.sidebar-footer .nav-item').click();
   await page.waitForSelector('.page--settings');
   const settingsText = await page.locator('.page--settings').innerText();
-  assert.equal(/download/i.test(settingsText), false);
+  const updatesText = await page.locator('.updates-panel').innerText();
+  assert.equal(/download/i.test(settingsText.replace(updatesText, '')), false);
   assert.equal(/Local-only mod launcher for anime games|面向二游的纯本地/.test(settingsText), false);
   assert.equal(await page.locator('.about-brand p').count(), 0, 'the settings tagline should be removed');
   assert.equal(await page.locator('.updates-panel').count(), 1);
@@ -248,13 +249,11 @@ try {
   await page.locator('#loader-exe').fill(path.join(demoDir, 'Starlit Echo Demo.exe'));
   await page.locator('#loader-args').fill('--fixture');
   await page.locator('#mods-dir').fill(path.join(dataDir, 'test-world-mods'));
-  await modal().locator('.modal-footer .btn-primary').click();
-  await page.waitForFunction(() =>
-    document.querySelector('.form-error')?.textContent?.includes('Choose China or International edition.'),
+  assert.equal(
+    (await modal().locator('.game-edition-control [role="radio"][aria-checked="true"]').innerText()).trim(),
+    'Not edition-specific',
   );
-  assert.equal(await modal().locator('.game-edition-control [role="radio"][aria-checked="true"]').count(), 0);
   await modal().getByRole('radio', { name: 'China edition' }).click();
-  assert.equal(await modal().locator('.form-error').count(), 0);
   await screenshot('ui-add-game.png');
   await modal().locator('.modal-footer .btn-primary').click();
   await waitModalClosed();
@@ -292,9 +291,9 @@ try {
   await page.waitForFunction(() => document.querySelector('.launch-main h2')?.textContent === 'Starlit Echo');
   assert.equal((await page.locator('.crumb-root').innerText()).trim(), 'Starlit Echo');
 
-  // 7. The persisted workspace is version 4 and contains no download/feed state.
+  // 7. The persisted workspace is version 5 and contains no download/feed state.
   const workspace = JSON.parse(fs.readFileSync(path.join(dataDir, 'workspace.json'), 'utf8'));
-  assert.equal(workspace.version, 4);
+  assert.equal(workspace.version, 5);
   assert.equal('downloads' in workspace, false);
   assert.equal('sources' in workspace, false);
   assert.ok(workspace.mods.every((mod) => !('resourceKey' in mod)));

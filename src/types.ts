@@ -1,5 +1,5 @@
 export type LoaderType = '3dmigoto' | 'custom';
-export type GameEdition = 'cn' | 'global';
+export type GameEdition = 'cn' | 'global' | 'unspecified';
 export type Page = 'overview' | 'library' | 'activity' | 'settings';
 
 export interface GameProfile {
@@ -79,8 +79,24 @@ export interface UpdateCheckResult {
   releaseName: string;
   htmlUrl: string;
   downloadUrl: string | null;
+  assetName: string;
+  assetSize: number | null;
+  sha256: string | null;
+  installable: boolean;
   publishedAt: string | null;
   available: boolean;
+}
+
+export interface UpdateProgress {
+  phase: 'downloading' | 'installing';
+  received?: number;
+  total?: number | null;
+}
+
+export interface UpdateInstallResult {
+  installing: boolean;
+  version?: string;
+  currentVersion?: string;
 }
 
 export interface RuntimeState {
@@ -126,6 +142,8 @@ export interface SytronicBridge {
   openDataFolder(): Promise<boolean>;
   checkForUpdates(): Promise<UpdateCheckResult>;
   openUpdateRelease(url: string): Promise<boolean>;
+  installUpdate(version: string): Promise<UpdateInstallResult>;
+  onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
 }
 
 declare global {

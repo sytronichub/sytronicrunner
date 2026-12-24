@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, FolderOpen, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useApp } from '../app-context';
 import { PageHead } from '../components/PageHead';
 import { Logo, Spinner, Switch } from '../components/ui';
-import { formatDate } from '../lib/format';
+import { formatBytes, formatDate } from '../lib/format';
 import { LANGUAGE_NATIVE_NAMES, SUPPORTED_LANGUAGES } from '../../shared/i18n.js';
 import type { UpdateCheckResult } from '../types';
 
@@ -12,6 +12,8 @@ type UpdateState =
   | { status: 'checking' }
   | { status: 'current'; result: UpdateCheckResult }
   | { status: 'available'; result: UpdateCheckResult }
+  | { status: 'downloading'; result: UpdateCheckResult; received: number; total: number | null }
+  | { status: 'installing'; result: UpdateCheckResult }
   | { status: 'error'; message: string };
 
 export function SettingsPage() {
@@ -26,6 +28,30 @@ export function SettingsPage() {
   const languageSetting = data.workspace.settings.language;
   const systemLanguage = data.runtime.systemLanguage;
   const profileCount = data.workspace.profiles.length;
+  const updateBusy =
+    updateState.status === 'checking' || updateState.status === 'downloading' || updateState.status === 'installing';
+
+  useEffect(() => {
+    return window.sytronic.onUpdateProgress((progress) => {
+      setUpdateState((current) => {
+        if (progress.phase === 'installing') {
+          if (current.status === 'downloading' || current.status === 'installing') {
+            return { status: 'installing', result: current.result };
+          }
+          return current;
+        }
+        if (progress.phase === 'downloading' && (current.status === 'downloading' || current.status === 'available')) {
+          return {
+            status: 'downloading',
+            result: current.result,
+            received: Number(progress.received) || 0,
+            total: progress.total ?? current.result.assetSize ?? null,
+          };
+        }
+        return current;
+      });
+    });
+  }, []);
 
   const changeAutoConfigure = async (next: boolean) => {
     if (savingAuto) return;
@@ -59,7 +85,7 @@ export function SettingsPage() {
   };
 
   const checkUpdates = async () => {
-    if (updateState.status === 'checking') return;
+    if (updateBusy) return;
     setUpdateState({ status: 'checking' });
     try {
       const result = await window.sytronic.checkForUpdates();
@@ -75,12 +101,34 @@ export function SettingsPage() {
     });
   };
 
+  const installUpdate = async (result: UpdateCheckResult) => {
+    if (updateBusy) return;
+    setUpdateState({ status: 'downloading', result, received: 0, total: result.assetSize ?? null });
+    try {
+      const outcome = await window.sytronic.installUpdate(result.latestVersion);
+      if (outcome.installing) {
+        setUpdateState({ status: 'installing', result });
+      } else {
+        setUpdateState({
+          status: 'current',
+          result: { ...result, latestVersion: outcome.currentVersion || data.runtime.version, available: false },
+        });
+      }
+    } catch (caught) {
+      setUpdateState({ status: 'error', message: app.cleanError(caught) });
+    }
+  };
+
   const closeOptions = [
     { value: 'ask', label: t('settings.closeAsk'), help: t('settings.closeAskHelp') },
     { value: 'tray', label: t('settings.closeTray'), help: t('settings.closeTrayHelp') },
     { value: 'exit', label: t('settings.closeExit'), help: t('settings.closeExitHelp') },
   ] as const;
   const currentCloseHelp = closeOptions.find((option) => option.value === closeBehavior)?.help || '';
+  const downloadPercent =
+    updateState.status === 'downloading' && updateState.total
+      ? Math.min(100, Math.max(0, Math.round((updateState.received / updateState.total) * 100)))
+      : null;
 
   return (
     <div className="page page--settings">
@@ -215,7 +263,7 @@ export function SettingsPage() {
                 type="button"
                 id="check-updates"
                 className="btn btn-secondary btn-compact"
-                disabled={updateState.status === 'checking'}
+                disabled={updateBusy}
                 onClick={() => void checkUpdates()}
               >
                 {updateState.status === 'checking' ? <Spinner size={13} /> : <RefreshCw size={14} />}
@@ -237,14 +285,58 @@ export function SettingsPage() {
                 {updateState.result.publishedAt ? (
                   <span>{formatDate(updateState.result.publishedAt, 'long', app.locale)}</span>
                 ) : null}
+                {!updateState.result.installable ? (
+                  <span>{t('settings.installUnavailable')}</span>
+                ) : null}
               </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-compact"
-                onClick={() => void openRelease(updateState.result)}
+              <div className="update-actions">
+                {updateState.result.installable ? (
+                  <button
+                    type="button"
+                    id="install-update"
+                    className="btn btn-primary btn-compact"
+                    onClick={() => void installUpdate(updateState.result)}
+                  >
+                    {t('settings.installUpdate', { version: updateState.result.latestVersion })}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={updateState.result.installable ? 'btn btn-secondary btn-compact' : 'btn btn-primary btn-compact'}
+                  onClick={() => void openRelease(updateState.result)}
+                >
+                  {t('settings.openRelease')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {updateState.status === 'downloading' ? (
+            <div className="update-result update-result--downloading" role="status">
+              <div className="update-progress-copy">
+                <strong>{t('settings.downloadingUpdate', { version: updateState.result.latestVersion })}</strong>
+                <span>
+                  {updateState.total
+                    ? `${formatBytes(updateState.received, app.locale)} / ${formatBytes(updateState.total, app.locale)}`
+                    : formatBytes(updateState.received, app.locale)}
+                  {downloadPercent !== null ? ` · ${downloadPercent}%` : ''}
+                </span>
+              </div>
+              <div
+                className={`update-progress-track ${downloadPercent === null ? 'is-indeterminate' : ''}`}
+                role="progressbar"
+                aria-label={t('settings.downloadingUpdate', { version: updateState.result.latestVersion })}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={downloadPercent ?? undefined}
               >
-                {t('settings.openRelease')}
-              </button>
+                <span style={{ width: `${downloadPercent ?? 100}%` }} />
+              </div>
+            </div>
+          ) : null}
+          {updateState.status === 'installing' ? (
+            <div className="update-result update-result--installing" role="status">
+              <Spinner size={14} />
+              <span>{t('settings.installingUpdate')}</span>
             </div>
           ) : null}
           {updateState.status === 'error' ? (

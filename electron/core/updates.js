@@ -36,6 +36,24 @@ export function isAllowedReleaseUrl(value) {
   return url.pathname === `/${UPDATE_REPO}/releases` || url.pathname.startsWith(`/${UPDATE_REPO}/releases/`);
 }
 
+export function isAllowedDownloadUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port) return false;
+  if (url.username || url.password) return false;
+  if (!url.pathname.startsWith(`/${UPDATE_REPO}/releases/download/`)) return false;
+  return /\.zip$/i.test(url.pathname);
+}
+
+export function sha256FromReleaseNotes(body) {
+  const match = /SHA-?256\s*[:：]\s*([a-f0-9]{64})/i.exec(String(body || ''));
+  return match ? match[1].toLowerCase() : null;
+}
+
 function releaseErrorMessage(status, data) {
   if (status === 404) return 'No releases have been published yet.';
   if (status === 403 || status === 429) {
@@ -76,6 +94,7 @@ export function parseAtomRelease(xml) {
   const tagName = decodeURIComponent(tag[1]);
   const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(body);
   const updated = /<updated\b[^>]*>([^<]+)<\/updated>/i.exec(body);
+  const content = /<content\b[^>]*>([\s\S]*?)<\/content>/i.exec(body);
   const version = normalizeVersion(tagName);
   if (!version) throw new Error('The latest GitHub release does not have a valid version.');
   return {
@@ -84,6 +103,7 @@ export function parseAtomRelease(xml) {
     html_url: htmlUrl,
     published_at: updated?.[1]?.trim() || null,
     assets: [],
+    body: content ? stripTags(content[1]) : '',
   };
 }
 
@@ -110,15 +130,27 @@ function resultFromRelease(release, currentVersion) {
     assets.find((asset) => typeof asset?.name === 'string' && /\.zip$/i.test(asset.name) && /sytronic/i.test(asset.name)) ||
     assets[0] ||
     null;
+  const derivedAssetName = `Sytronic-Runner-${latest}-win-x64.zip`;
+  const tagName = String(release.tag_name || `v${latest}`);
+  const assetName = preferredAsset?.name ? String(preferredAsset.name) : derivedAssetName;
+  const downloadUrl = preferredAsset?.browser_download_url
+    ? String(preferredAsset.browser_download_url)
+    : `https://github.com/${UPDATE_REPO}/releases/download/${encodeURIComponent(tagName)}/${derivedAssetName}`;
+  if (!isAllowedDownloadUrl(downloadUrl)) throw new Error('The release asset link is not allowed.');
+  const sha256 = sha256FromReleaseNotes(release.body);
   const htmlUrl = String(release.html_url || UPDATE_PAGE_URL);
   if (!isAllowedReleaseUrl(htmlUrl)) throw new Error('The release feed returned an unexpected link.');
   return {
     currentVersion,
     latestVersion: latest,
-    tagName: String(release.tag_name || `v${latest}`),
-    releaseName: String(release.name || release.tag_name || `v${latest}`),
+    tagName,
+    releaseName: String(release.name || tagName),
     htmlUrl,
-    downloadUrl: preferredAsset?.browser_download_url ? String(preferredAsset.browser_download_url) : null,
+    downloadUrl,
+    assetName,
+    assetSize: Number.isFinite(preferredAsset?.size) ? Number(preferredAsset.size) : null,
+    sha256,
+    installable: Boolean(downloadUrl && sha256),
     publishedAt: release.published_at || null,
     available: compareVersions(latest, currentVersion) > 0,
   };

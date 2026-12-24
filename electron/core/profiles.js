@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { clampText, makeId, normalizeHex } from './util.js';
-import { GAME_ACCENTS, editionForExe, presetById } from './presets.js';
+import { GAME_ACCENTS, presetById } from './presets.js';
 import { findD3dxLoader } from './deploy.js';
 
 const GAME_ARTS = new Set(['sample', 'jade', 'indigo', 'ember', 'tide', 'graphite']);
@@ -78,10 +78,14 @@ export function buildProfileRecord(input, existing = null) {
   let art = input.art || existing?.art || preset?.art || 'graphite';
   if (isSample) art = 'sample';
   if (!GAME_ARTS.has(art)) art = 'graphite';
-  let edition = isSample ? null : input.edition ?? existing?.edition ?? null;
-  if (!isSample && edition !== 'cn' && edition !== 'global') {
-    edition = editionForExe(preset, exePath) || 'global';
-  }
+  const editions = ['cn', 'global', 'unspecified'];
+  let edition = isSample
+    ? null
+    : editions.includes(input.edition)
+      ? input.edition
+      : editions.includes(existing?.edition)
+        ? existing.edition
+        : 'unspecified';
 
   return {
     id: existing?.id || makeId('game'),

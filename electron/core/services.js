@@ -23,7 +23,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.4.1', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.5.0', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;

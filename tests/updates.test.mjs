@@ -43,10 +43,12 @@ test('a newer GitHub release is reported with its release page and zip asset', a
         name: 'Sytronic Runner 0.5.0',
         html_url: 'https://github.com/sytronichub/sytronicrunner/releases/tag/v0.5.0',
         published_at: '2026-12-25T00:00:00Z',
+        body: `SHA-256: ${'b'.repeat(64)}`,
         assets: [
           { name: 'checksums.txt', browser_download_url: 'https://github.com/sytronichub/sytronicrunner/releases/download/v0.5.0/checksums.txt' },
           {
             name: 'Sytronic-Runner-0.5.0-win-x64.zip',
+            size: 123456,
             browser_download_url: 'https://github.com/sytronichub/sytronicrunner/releases/download/v0.5.0/Sytronic-Runner-0.5.0-win-x64.zip',
           },
         ],
@@ -65,6 +67,10 @@ test('a newer GitHub release is reported with its release page and zip asset', a
   assert.match(result.downloadUrl, /Sytronic-Runner-0\.5\.0-win-x64\.zip$/);
   assert.match(result.htmlUrl, /\/releases\/tag\/v0\.5\.0$/);
   assert.equal(result.publishedAt, '2026-12-25T00:00:00Z');
+  assert.equal(result.assetName, 'Sytronic-Runner-0.5.0-win-x64.zip');
+  assert.equal(result.assetSize, 123456);
+  assert.equal(result.sha256, 'b'.repeat(64));
+  assert.equal(result.installable, true);
 });
 
 test('the current version and older releases are up to date', async () => {
@@ -82,7 +88,8 @@ test('the current version and older releases are up to date', async () => {
   });
   assert.equal(older.available, false);
   assert.equal(older.latestVersion, '0.4.0');
-  assert.equal(older.downloadUrl, null);
+  assert.match(older.downloadUrl, /\/releases\/download\/v0\.4\.0\/Sytronic-Runner-0\.4\.0-win-x64\.zip$/);
+  assert.equal(older.installable, false, 'a release without a SHA-256 note is not installed automatically');
 });
 
 test('a rate-limited GitHub API falls back to the public Releases Atom feed', async () => {
@@ -94,7 +101,7 @@ test('a rate-limited GitHub API falls back to the public Releases Atom feed', as
         <updated>2026-12-26T10:11:12Z</updated>
         <link rel="alternate" type="text/html" href="https://github.com/sytronichub/sytronicrunner/releases/tag/v0.6.0"/>
         <title>Sytronic Runner 0.6.0</title>
-        <content type="html">&lt;p&gt;Notes&lt;/p&gt;</content>
+        <content type="html">&lt;p&gt;Notes&lt;/p&gt;&lt;p&gt;SHA-256: ${'c'.repeat(64)}&lt;/p&gt;</content>
       </entry>
     </feed>`;
   const urls = [];
@@ -116,7 +123,13 @@ test('a rate-limited GitHub API falls back to the public Releases Atom feed', as
   assert.equal(result.releaseName, 'Sytronic Runner 0.6.0');
   assert.equal(result.htmlUrl, 'https://github.com/sytronichub/sytronicrunner/releases/tag/v0.6.0');
   assert.equal(result.publishedAt, '2026-12-26T10:11:12Z');
-  assert.equal(result.downloadUrl, null);
+  assert.equal(
+    result.downloadUrl,
+    'https://github.com/sytronichub/sytronicrunner/releases/download/v0.6.0/Sytronic-Runner-0.6.0-win-x64.zip',
+  );
+  assert.equal(result.assetName, 'Sytronic-Runner-0.6.0-win-x64.zip');
+  assert.equal(result.sha256, 'c'.repeat(64));
+  assert.equal(result.installable, true, 'the Atom release notes carry the checksum needed for in-app install');
 
   const parsed = parseAtomRelease(atom);
   assert.equal(parsed.tag_name, 'v0.6.0');

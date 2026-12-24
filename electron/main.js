@@ -1,12 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { WorkspaceStore } from './core/store.js';
 import { RunnerService } from './core/services.js';
 import { checkForUpdates, isAllowedReleaseUrl } from './core/updates.js';
+import { downloadReleaseAsset, prepareUpdateInstaller } from './core/update-installer.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -334,6 +335,7 @@ function createWindow() {
 }
 
 function registerIpc() {
+  let updateInstallInProgress = false;
   handle('bootstrap', () => service.snapshot());
 
   handle('dialog:pick-executable', async (options = {}) => {
@@ -440,6 +442,93 @@ function registerIpc() {
     if (!isAllowedReleaseUrl(url)) throw new Error('That release link is not allowed.');
     await shell.openExternal(String(url));
     return true;
+  });
+
+  handle('updates:install', async (requestedVersion) => {
+    if (!app.isPackaged) throw new Error('In-app updates are only available in the packaged app.');
+    if (updateInstallInProgress) throw new Error('An update is already being installed.');
+    updateInstallInProgress = true;
+
+    const sendProgress = (payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('sytronic:update-progress', payload);
+      }
+    };
+    let workDir = null;
+    let lastProgressAt = 0;
+    try {
+      const latest = await checkForUpdates({
+        currentVersion: app.getVersion(),
+        feedUrl: process.env.SYTRONIC_UPDATE_FEED_URL || undefined,
+      });
+      if (!latest.available) return { installing: false, currentVersion: app.getVersion() };
+      if (requestedVersion && String(requestedVersion) !== latest.latestVersion) {
+        throw new Error('The newer release changed. Check for updates again.');
+      }
+      if (!latest.installable || !latest.downloadUrl || !latest.sha256) {
+        throw new Error('This release cannot be installed automatically. Open its GitHub release page instead.');
+      }
+
+      const exePath = app.getPath('exe');
+      const installDir = path.dirname(exePath);
+      const exeName = path.basename(exePath);
+      workDir = path.join(app.getPath('temp'), 'sytronic-runner-update', latest.latestVersion);
+      fs.rmSync(workDir, { recursive: true, force: true });
+      fs.mkdirSync(workDir, { recursive: true });
+      const zipPath = path.join(workDir, latest.assetName || `Sytronic-Runner-${latest.latestVersion}-win-x64.zip`);
+
+      await downloadReleaseAsset({
+        url: latest.downloadUrl,
+        dest: zipPath,
+        expectedSha256: latest.sha256,
+        expectedSize: latest.assetSize,
+        onProgress: (progress) => {
+          const now = Date.now();
+          if (now - lastProgressAt > 150 || (progress.total && progress.received >= progress.total)) {
+            lastProgressAt = now;
+            sendProgress({ phase: 'downloading', received: progress.received, total: progress.total });
+          }
+        },
+      });
+      sendProgress({ phase: 'installing' });
+
+      const installer = prepareUpdateInstaller({
+        workDir,
+        installDir,
+        exeName,
+        parentPid: process.pid,
+        launchArgs: process.argv.slice(1),
+        zipPath,
+        relaunch: true,
+      });
+      const helper = spawn(installer.command, installer.args, {
+        cwd: workDir,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: process.env,
+      });
+      helper.unref();
+      await new Promise((resolve, reject) => {
+        helper.once('spawn', resolve);
+        helper.once('error', reject);
+      });
+      setTimeout(() => {
+        isQuitting = true;
+        app.quit();
+      }, 1200);
+      return { installing: true, version: latest.latestVersion };
+    } catch (error) {
+      updateInstallInProgress = false;
+      if (workDir) {
+        try {
+          fs.rmSync(workDir, { recursive: true, force: true });
+        } catch {
+          /* ignore cleanup failure */
+        }
+      }
+      throw error;
+    }
   });
 }
 

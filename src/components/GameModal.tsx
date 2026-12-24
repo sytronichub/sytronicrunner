@@ -8,7 +8,7 @@ import { ArtTile, Modal } from './ui';
 interface GameFormState {
   name: string;
   presetId: string;
-  edition: GameEdition | '';
+  edition: GameEdition;
   exePath: string;
   loaderType: LoaderType;
   loaderDir: string;
@@ -24,7 +24,7 @@ function initialForm(profile: GameProfile | null): GameFormState {
     return {
       name: '',
       presetId: 'custom',
-      edition: '',
+      edition: 'unspecified',
       exePath: '',
       loaderType: '3dmigoto',
       loaderDir: '',
@@ -38,7 +38,7 @@ function initialForm(profile: GameProfile | null): GameFormState {
   return {
     name: profile.name,
     presetId: profile.presetId || 'custom',
-    edition: profile.edition || '',
+    edition: profile.edition || 'unspecified',
     exePath: profile.exePath,
     loaderType: profile.loaderType,
     loaderDir: profile.loaderType === '3dmigoto' ? dirname(profile.loaderPath) : '',
@@ -163,11 +163,6 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     if (busy) return;
     setBusy(true);
     setError(null);
-    if (!isSample && !form.edition) {
-      setError(t('game.editionRequired'));
-      setBusy(false);
-      return;
-    }
     const payload: Record<string, unknown> = {
       name: form.name,
       presetId: isSample ? 'sample' : form.presetId,
@@ -303,7 +298,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
               role="radiogroup"
               aria-labelledby="game-edition-label"
             >
-              {(['cn', 'global'] as const).map((edition) => (
+              {(['cn', 'global', 'unspecified'] as const).map((edition) => (
                 <button
                   key={edition}
                   type="button"

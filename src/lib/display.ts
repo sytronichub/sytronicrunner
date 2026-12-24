@@ -16,6 +16,7 @@ export function categoryLabel(t: AppModel['t'], category: string): string {
 export function editionLabel(t: AppModel['t'], edition: string | null | undefined): string {
   if (edition === 'cn') return t('edition.cn');
   if (edition === 'global') return t('edition.global');
+  if (edition === 'unspecified') return t('edition.unspecified');
   return '';
 }
 
