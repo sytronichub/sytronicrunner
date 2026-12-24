@@ -4,11 +4,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { strToU8, zipSync } from 'fflate';
+import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runDir = path.join(root, 'tests', `.minecraft-ui-run-${Date.now().toString(36)}`);
+fs.mkdirSync(runDir, { recursive: true });
 const dataDir = path.join(runDir, 'data');
 const gameDir = path.join(runDir, '.minecraft');
+const offlineSkinPath = path.join(runDir, 'OfflineAlex.png');
+await sharp({
+  create: { width: 64, height: 64, channels: 4, background: { r: 31, g: 154, b: 170, alpha: 1 } },
+}).png().toFile(offlineSkinPath);
 fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
 fs.writeFileSync(
   path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'),
@@ -80,13 +86,21 @@ try {
       ],
     }));
   });
-  await modal().getByRole('button', { name: 'Download versions online' }).click();
+  await modal().getByRole('button', { name: 'Online download', exact: true }).click();
   await page.waitForSelector('#mc-download-version option[value="1.21.4"]', { state: 'attached', timeout: 10_000 });
-  assert.equal(await page.locator('#mc-download-dir').inputValue(), gameDir, 'download location defaults to the chosen .minecraft folder');
+  assert.equal(await page.locator('#mc-download-root').inputValue(), runDir, 'download directory is the parent; .minecraft is appended automatically');
+  assert.match(await page.locator('#mc-download-target').innerText(), /\.minecraft/i);
   assert.match(await page.locator('#mc-download-version').innerText(), /1\.21\.4 · release/);
+  assert.deepEqual(await page.locator('#mc-download-loader option').allTextContents(), [
+    'None — vanilla only',
+    'Fabric (latest stable)',
+    'Quilt (latest stable)',
+    'Forge (latest)',
+    'NeoForge (latest)',
+  ]);
   assert.equal(await page.locator('#mc-download-start').isEnabled(), true);
   await page.screenshot({ path: path.join(root, 'artifacts', 'ui-minecraft-download.png') });
-  await modal().getByRole('button', { name: 'Hide downloader' }).click();
+  await modal().getByRole('button', { name: 'Installed Minecraft', exact: true }).click();
   await modal().getByRole('button', { name: 'Refresh versions' }).click();
   await page.waitForSelector('#mc-version option[value="1.20.1"]', { state: 'attached', timeout: 10_000 });
   await page.locator('#mc-version').selectOption('1.20.1');
@@ -187,8 +201,57 @@ try {
   await errorToast.waitFor({ state: 'visible', timeout: 12_000 });
   assert.match(await errorToast.innerText(), /Sign in with a Microsoft account/);
 
+  // Offline mode: local username plus a PNG skin, shown on the User profile page.
+  await page.locator('.minecraft-mode-switch').getByRole('button', { name: 'Offline', exact: true }).click();
+  await page.waitForSelector('#mc-offline-username');
+  await page.locator('#mc-offline-username').fill('OfflineAlex');
+  await page.locator('#mc-offline-skin').fill(offlineSkinPath);
+  await page.locator('#mc-offline-save').click();
+  await page.locator('.minecraft-offline-ready').filter({ hasText: 'OfflineAlex' }).waitFor({ state: 'visible', timeout: 12_000 });
+  const offlineState = await page.evaluate(() => window.sytronic.bootstrap());
+  assert.equal(offlineState.runtime.minecraftMode, 'offline');
+  assert.equal(offlineState.runtime.minecraftAccount.name, 'OfflineAlex');
+  assert.equal(offlineState.runtime.minecraftAccount.mode, 'offline');
+  assert.equal(offlineState.runtime.minecraftLocalAccount.username, 'OfflineAlex');
+  assert.equal(offlineState.runtime.minecraftLocalAccount.skinPath.startsWith(dataDir), true);
+
+  await page.locator('.primary-nav .nav-item').filter({ hasText: 'User profile' }).click();
+  await page.waitForSelector('.page--minecraft-profile');
+  const offlineProfileCard = page.locator('.minecraft-profile-card');
+  await offlineProfileCard.waitFor({ state: 'visible', timeout: 12_000 });
+  const offlineProfileText = await offlineProfileCard.innerText();
+  assert.match(offlineProfileText, /OfflineAlex/);
+  assert.match(offlineProfileText, /Offline account/);
+  assert.match(offlineProfileText, /Offline \(local\)/);
+  assert.match(offlineProfileText, /[0-9a-f]{8}-[0-9a-f]{4}-3[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i);
+  assert.match(offlineProfileText, /Showing the local skin file/);
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('.minecraft-skin-body');
+    if (!(canvas instanceof HTMLCanvasElement)) return false;
+    const context = canvas.getContext('2d');
+    if (!context) return false;
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let index = 3; index < pixels.length; index += 4) if (pixels[index] > 0) return true;
+    return false;
+  }, null, { timeout: 10_000 });
+  while (await page.locator('.toast-close').count()) {
+    await page.locator('.toast-close').first().click();
+  }
+  await page.screenshot({ path: path.join(root, 'artifacts', 'ui-minecraft-offline-profile.png') });
+
+  // Switch freely back to online, then return to the saved offline account.
+  await page.locator('.minecraft-mode-switch').getByRole('button', { name: 'Online', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in with Microsoft', exact: true }).waitFor({ state: 'visible', timeout: 12_000 });
+  const switchedOnline = await page.evaluate(() => window.sytronic.bootstrap());
+  assert.equal(switchedOnline.runtime.minecraftMode, 'online');
+  assert.equal(switchedOnline.runtime.minecraftAccount, null);
+  assert.equal(switchedOnline.runtime.minecraftLocalAccount.username, 'OfflineAlex');
+  await page.locator('.minecraft-mode-switch').getByRole('button', { name: 'Offline', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#mc-offline-username')?.value === 'OfflineAlex');
+  await page.locator('.minecraft-offline-ready').filter({ hasText: 'OfflineAlex' }).waitFor({ state: 'visible', timeout: 12_000 });
+
   passed = true;
-  console.log('Minecraft UI smoke passed: Minecraft profile, online version panel, mod base selection, Microsoft account panel, JAR/resource-pack/shader-pack import, User profile, and signed-out launch guard.');
+  console.log('Minecraft UI smoke passed: Minecraft profile, installed/online source modes, auto-.minecraft download target, MOD-base loader choices, JAR/resource-pack/shader-pack import, online/offline account switching, offline User profile + skin preview, and signed-out online launch guard.');
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

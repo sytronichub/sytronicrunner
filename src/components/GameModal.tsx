@@ -6,6 +6,7 @@ import type {
   GameProfile,
   LoaderType,
   MinecraftDownloadProgress,
+  MinecraftLoaderType,
   MinecraftManifest,
   MinecraftVersionInfo,
   Preset,
@@ -82,6 +83,12 @@ function editionForChosenExe(preset: Preset, exePath: string): GameEdition | nul
   return null;
 }
 
+function minecraftTargetDir(root: string) {
+  const trimmed = root.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return '';
+  return basename(trimmed).toLowerCase() === '.minecraft' ? trimmed : joinPath(trimmed, '.minecraft');
+}
+
 export function GameModal({ profile, onClose }: { profile: GameProfile | null; onClose: () => void }) {
   const app = useApp();
   const { t } = app;
@@ -92,7 +99,13 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [minecraftVersions, setMinecraftVersions] = useState<MinecraftVersionInfo[]>([]);
   const [minecraftScanError, setMinecraftScanError] = useState<string | null>(null);
   const [scanningMinecraft, setScanningMinecraft] = useState(false);
-  const [showDownloader, setShowDownloader] = useState(false);
+  const [minecraftSource, setMinecraftSource] = useState<'installed' | 'download'>('installed');
+  const [downloadRootDir, setDownloadRootDir] = useState(() => {
+    const dir = (profile?.minecraftDir || '').replace(/[\\/]+$/, '');
+    if (!dir) return '';
+    return basename(dir).toLowerCase() === '.minecraft' ? dirname(dir) : dir;
+  });
+  const [selectedLoader, setSelectedLoader] = useState<MinecraftLoaderType>('vanilla');
   const [manifest, setManifest] = useState<MinecraftManifest | null>(null);
   const [manifestLoading, setManifestLoading] = useState(false);
   const [manifestError, setManifestError] = useState<string | null>(null);
@@ -138,13 +151,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     return window.sytronic.onMinecraftDownloadProgress((progress) => setDownloadProgress(progress));
   }, []);
 
-  const openDownloader = async () => {
-    if (showDownloader) {
-      setShowDownloader(false);
-      return;
-    }
-    setShowDownloader(true);
-    setDownloadError(null);
+  const loadManifest = async () => {
     if (manifest) return;
     setManifestLoading(true);
     setManifestError(null);
@@ -160,22 +167,47 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     }
   };
 
+  const switchMinecraftSource = async (source: 'installed' | 'download') => {
+    if (source === 'download' && !downloadRootDir.trim() && form.minecraftDir.trim()) {
+      const dir = form.minecraftDir.trim().replace(/[\\/]+$/, '');
+      setDownloadRootDir(basename(dir).toLowerCase() === '.minecraft' ? dirname(dir) : dir);
+    }
+    setMinecraftSource(source);
+    if (source === 'download') await loadManifest();
+  };
+
+  const chooseDownloadRoot = async () => {
+    const chosen = await window.sytronic.pickFolder({
+      title: t('minecraft.downloadRoot'),
+      defaultPath: downloadRootDir || undefined,
+    });
+    if (chosen) setDownloadRootDir(chosen);
+  };
+
   const downloadMinecraft = async () => {
-    if (downloading || !downloadVersionId || !form.minecraftDir.trim()) return;
+    const targetDir = minecraftTargetDir(downloadRootDir);
+    if (downloading || !downloadVersionId || !targetDir) return;
     setDownloading(true);
     setDownloadError(null);
     setDownloadProgress(null);
     try {
       const result = await window.sytronic.downloadMinecraftVersion({
         versionId: downloadVersionId,
-        gameDir: form.minecraftDir,
+        gameDir: targetDir,
+        loader: selectedLoader,
+        javaPath: form.javaPath,
       });
       await scanMinecraft(result.gameDir);
-      setForm((current) => ({ ...current, minecraftVersion: result.versionId }));
-      setShowDownloader(false);
+      const selectedVersion = result.selectedVersionId || result.versionId;
+      setForm((current) => ({
+        ...current,
+        minecraftDir: result.gameDir,
+        minecraftVersion: selectedVersion,
+      }));
+      setMinecraftSource('installed');
       app.toast(
         t('minecraft.downloadComplete'),
-        t('minecraft.downloadCompleteDetail', { version: result.versionId }),
+        t('minecraft.downloadCompleteDetail', { version: selectedVersion }),
         'success',
       );
     } catch (caught) {
@@ -371,16 +403,19 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
     : 0;
   const downloadPhaseLabel = downloadProgress
-    ? downloadProgress.phase === 'client'
-      ? t('minecraft.downloadPhaseClient')
-      : downloadProgress.phase === 'libraries'
-        ? t('minecraft.downloadPhaseLibraries')
-        : downloadProgress.phase === 'assets'
-          ? t('minecraft.downloadPhaseAssets')
-          : downloadProgress.phase === 'done'
-            ? t('minecraft.downloadPhaseDone')
-            : t('minecraft.downloadPhaseManifest')
+      ? {
+        manifest: t('minecraft.downloadPhaseManifest'),
+        client: t('minecraft.downloadPhaseClient'),
+        libraries: t('minecraft.downloadPhaseLibraries'),
+        'asset-index': t('minecraft.downloadPhaseAssets'),
+        assets: t('minecraft.downloadPhaseAssets'),
+        done: t('minecraft.downloadPhaseDone'),
+        'loader-libraries': t('minecraft.downloadPhaseLoaderLibraries'),
+        'loader-download': t('minecraft.downloadPhaseLoaderDownload'),
+        installer: t('minecraft.downloadPhaseInstaller'),
+      }[downloadProgress.phase] || t('minecraft.downloadPhaseManifest')
     : '';
+  const downloadTargetDir = minecraftTargetDir(downloadRootDir);
   const footer = (
     <>
       {profile ? (
@@ -508,125 +543,143 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         {form.presetId === 'minecraft' ? (
           <>
             <div className="form-field">
-              <label className="field-label" htmlFor="mc-dir">
-                {t('minecraft.folder')}
-              </label>
-              <div className="path-input-row">
-                <input
-                  id="mc-dir"
-                  className="text-input path-input"
-                  value={form.minecraftDir}
-                  onChange={(event) => update('minecraftDir', event.target.value)}
-                  placeholder="C:\Users\You\AppData\Roaming\.minecraft"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <button type="button" className="btn btn-secondary btn-compact" onClick={chooseMinecraftFolder}>
-                  <FolderOpen size={14} />
-                  <span>{t('common.browse')}</span>
-                </button>
-              </div>
-              <p className="field-help">{t('minecraft.folderHelp')}</p>
-            </div>
-
-            <div className="form-field">
-              <div className="field-label-row">
-                <label className="field-label" htmlFor="mc-version">
-                  {t('minecraft.version')}
-                </label>
+              <span className="field-label" id="mc-source-label">{t('minecraft.sourceLabel')}</span>
+              <div className="segmented segmented--wide" role="group" aria-labelledby="mc-source-label">
                 <button
                   type="button"
-                  className="text-link"
-                  disabled={scanningMinecraft}
-                  onClick={() => void scanMinecraft(form.minecraftDir)}
-                >
-                  {scanningMinecraft ? t('minecraft.scanning') : t('minecraft.refresh')}
-                </button>
-              </div>
-              <select
-                id="mc-version"
-                className="text-input"
-                value={form.minecraftVersion}
-                onChange={(event) => update('minecraftVersion', event.target.value)}
-                disabled={minecraftVersions.length === 0}
-              >
-                <option value="">
-                  {minecraftVersions.length === 0 ? t('minecraft.noVersions') : t('minecraft.chooseVersion')}
-                </option>
-                {minecraftModBases.length > 0 ? (
-                  <optgroup label={t('minecraft.modBases')}>
-                    {minecraftModBases.map((version) => (
-                      <option key={version.id} value={version.id}>
-                        {version.loader.toUpperCase()} · {version.id}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null}
-                {minecraftVanillaVersions.length > 0 ? (
-                  <optgroup label={t('minecraft.vanillaVersions')}>
-                    {minecraftVanillaVersions.map((version) => (
-                      <option key={version.id} value={version.id}>
-                        {version.id} · {t('minecraft.vanilla')}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null}
-              </select>
-              <p className="field-help">{t('minecraft.versionHelp')}</p>
-              {selectedMinecraftVersion ? (
-                <p className="field-help minecraft-base-value">
-                  {t('minecraft.modBaseValue', {
-                    base:
-                      selectedMinecraftVersion.loader === 'vanilla'
-                        ? t('minecraft.vanilla')
-                        : selectedMinecraftVersion.loader.toUpperCase(),
-                  })}
-                </p>
-              ) : null}
-              {minecraftScanError ? <p className="field-help field-help--error">{minecraftScanError}</p> : null}
-            </div>
-
-            <div className="form-field">
-              <div className="field-label-row">
-                <span className="field-label">{t('minecraft.downloadTitle')}</span>
-                <button
-                  type="button"
-                  className="text-link"
+                  className={minecraftSource === 'installed' ? 'is-selected' : ''}
+                  aria-pressed={minecraftSource === 'installed'}
                   disabled={downloading}
-                  onClick={() => void openDownloader()}
+                  onClick={() => void switchMinecraftSource('installed')}
                 >
-                  {showDownloader ? t('minecraft.downloadClose') : t('minecraft.downloadOpen')}
+                  {t('minecraft.sourceInstalled')}
+                </button>
+                <button
+                  type="button"
+                  className={minecraftSource === 'download' ? 'is-selected' : ''}
+                  aria-pressed={minecraftSource === 'download'}
+                  disabled={downloading}
+                  onClick={() => void switchMinecraftSource('download')}
+                >
+                  {t('minecraft.sourceDownload')}
                 </button>
               </div>
-              {showDownloader ? (
-                <div className="minecraft-downloader">
-                  <p className="field-help">{t('minecraft.downloadIntro')}</p>
-                  <label className="field-label" htmlFor="mc-download-dir">
-                    {t('minecraft.downloadLocation')}
+              <p className="field-help">{t('minecraft.sourceHelp')}</p>
+            </div>
+
+            {minecraftSource === 'installed' ? (
+              <>
+                <div className="form-field">
+                  <label className="field-label" htmlFor="mc-dir">
+                    {t('minecraft.folder')}
                   </label>
                   <div className="path-input-row">
                     <input
-                      id="mc-download-dir"
+                      id="mc-dir"
                       className="text-input path-input"
                       value={form.minecraftDir}
                       onChange={(event) => update('minecraftDir', event.target.value)}
                       placeholder="C:\Users\You\AppData\Roaming\.minecraft"
                       autoComplete="off"
                       spellCheck={false}
-                      disabled={downloading}
                     />
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-compact"
-                      disabled={downloading}
-                      onClick={chooseMinecraftFolder}
-                    >
+                    <button type="button" className="btn btn-secondary btn-compact" onClick={chooseMinecraftFolder}>
                       <FolderOpen size={14} />
                       <span>{t('common.browse')}</span>
                     </button>
                   </div>
-                  <p className="field-help">{t('minecraft.downloadLocationHelp')}</p>
+                  <p className="field-help">{t('minecraft.folderHelp')}</p>
+                </div>
 
+                <div className="form-field">
+                  <div className="field-label-row">
+                    <label className="field-label" htmlFor="mc-version">
+                      {t('minecraft.version')}
+                    </label>
+                    <button
+                      type="button"
+                      className="text-link"
+                      disabled={scanningMinecraft}
+                      onClick={() => void scanMinecraft(form.minecraftDir)}
+                    >
+                      {scanningMinecraft ? t('minecraft.scanning') : t('minecraft.refresh')}
+                    </button>
+                  </div>
+                  <select
+                    id="mc-version"
+                    className="text-input"
+                    value={form.minecraftVersion}
+                    onChange={(event) => update('minecraftVersion', event.target.value)}
+                    disabled={minecraftVersions.length === 0}
+                  >
+                    <option value="">
+                      {minecraftVersions.length === 0 ? t('minecraft.noVersions') : t('minecraft.chooseVersion')}
+                    </option>
+                    {minecraftModBases.length > 0 ? (
+                      <optgroup label={t('minecraft.modBases')}>
+                        {minecraftModBases.map((version) => (
+                          <option key={version.id} value={version.id}>
+                            {version.loader.toUpperCase()} · {version.id}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {minecraftVanillaVersions.length > 0 ? (
+                      <optgroup label={t('minecraft.vanillaVersions')}>
+                        {minecraftVanillaVersions.map((version) => (
+                          <option key={version.id} value={version.id}>
+                            {version.id} · {t('minecraft.vanilla')}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                  </select>
+                  <p className="field-help">{t('minecraft.versionHelp')}</p>
+                  {selectedMinecraftVersion ? (
+                    <p className="field-help minecraft-base-value">
+                      {t('minecraft.modBaseValue', {
+                        base:
+                          selectedMinecraftVersion.loader === 'vanilla'
+                            ? t('minecraft.vanilla')
+                            : selectedMinecraftVersion.loader.toUpperCase(),
+                      })}
+                    </p>
+                  ) : null}
+                  {minecraftScanError ? <p className="field-help field-help--error">{minecraftScanError}</p> : null}
+                </div>
+              </>
+            ) : (
+              <div className="form-field">
+                <label className="field-label" htmlFor="mc-download-root">{t('minecraft.downloadRoot')}</label>
+                <div className="path-input-row">
+                  <input
+                    id="mc-download-root"
+                    className="text-input path-input"
+                    value={downloadRootDir}
+                    onChange={(event) => setDownloadRootDir(event.target.value)}
+                    placeholder="D:\Games"
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={downloading}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-compact"
+                    disabled={downloading}
+                    onClick={() => void chooseDownloadRoot()}
+                  >
+                    <FolderOpen size={14} />
+                    <span>{t('common.browse')}</span>
+                  </button>
+                </div>
+                <p className="field-help">{t('minecraft.downloadRootHelp')}</p>
+                {downloadTargetDir ? (
+                  <p className="field-help minecraft-download-target" id="mc-download-target">
+                    {t('minecraft.downloadTarget', { path: downloadTargetDir })}
+                  </p>
+                ) : null}
+                <div className="minecraft-downloader">
+                  <p className="field-help">{t('minecraft.downloadIntro')}</p>
                   {manifestLoading ? (
                     <p className="field-help minecraft-download-status">
                       <Spinner size={13} /> {t('minecraft.downloadLoadingManifest')}
@@ -660,12 +713,29 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                           </option>
                         ))}
                       </select>
+                      <div className="form-field minecraft-loader-field">
+                        <label className="field-label" htmlFor="mc-download-loader">{t('minecraft.loaderLabel')}</label>
+                        <select
+                          id="mc-download-loader"
+                          className="text-input"
+                          value={selectedLoader}
+                          onChange={(event) => setSelectedLoader(event.target.value as MinecraftLoaderType)}
+                          disabled={downloading}
+                        >
+                          <option value="vanilla">{t('minecraft.loaderVanilla')}</option>
+                          <option value="fabric">{t('minecraft.loaderFabric')}</option>
+                          <option value="quilt">{t('minecraft.loaderQuilt')}</option>
+                          <option value="forge">{t('minecraft.loaderForge')}</option>
+                          <option value="neoforge">{t('minecraft.loaderNeoForge')}</option>
+                        </select>
+                        <p className="field-help">{t('minecraft.loaderHelp')}</p>
+                      </div>
                       <div className="minecraft-download-actions">
                         <button
                           id="mc-download-start"
                           type="button"
                           className="btn btn-primary btn-compact"
-                          disabled={downloading || !downloadVersionId || !form.minecraftDir.trim()}
+                          disabled={downloading || !downloadVersionId || !downloadTargetDir}
                           onClick={() => void downloadMinecraft()}
                         >
                           {downloading ? <Spinner size={13} /> : null}
@@ -694,8 +764,8 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                     <div className="form-error" role="alert">{downloadError}</div>
                   ) : null}
                 </div>
-              ) : null}
-            </div>
+              </div>
+            )}
 
             <div className="form-field">
               <label className="field-label" htmlFor="mc-java">

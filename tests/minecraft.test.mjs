@@ -16,10 +16,16 @@ import {
   readMinecraftDeployment,
   stageMinecraftMods,
 } from '../electron/core/minecraft.js';
-import { downloadMinecraftVersion, fetchMinecraftManifest } from '../electron/core/minecraft-downloader.js';
+import {
+  downloadMinecraftVersion,
+  fetchMinecraftManifest,
+  installMinecraftLoader,
+} from '../electron/core/minecraft-downloader.js';
 import {
   completeMicrosoftAuth,
   exchangeDeviceCode,
+  MinecraftAuthManager,
+  offlineUuid,
   requestDeviceCode,
 } from '../electron/core/minecraft-auth.js';
 import { RunnerService } from '../electron/core/services.js';
@@ -165,6 +171,18 @@ test('Minecraft launch arguments merge Fabric inheritance, libraries, natives, a
   assert.equal(clean.args.includes('net.fabricmc.loader.impl.launch.knot.KnotClient'), false);
   assert.doesNotMatch(clean.args[clean.args.indexOf('-cp') + 1], /fabric-loader/);
   assert.equal(clean.args[clean.args.indexOf('--version') + 1], baseId);
+
+  const offline = buildMinecraftLaunch({
+    profile,
+    dataDir,
+    clean: true,
+    session: { id: offlineUuid('OfflineAlex'), name: 'OfflineAlex', accessToken: '0', xuid: '', userType: 'legacy' },
+    appVersion: '0.6.2',
+  });
+  assert.equal(offline.args[offline.args.indexOf('--username') + 1], 'OfflineAlex');
+  assert.equal(offline.args[offline.args.indexOf('--accessToken') + 1], '0');
+  assert.equal(offline.args[offline.args.indexOf('--userType') + 1], 'legacy');
+  assert.equal(offline.args[offline.args.indexOf('--uuid') + 1], offlineUuid('OfflineAlex'));
 });
 
 test('Minecraft JAR metadata and staged mods are isolated from the user mods folder', (t) => {
@@ -456,4 +474,115 @@ test('online downloader fetches manifest, client, libraries, natives, asset inde
   assert.ok(progress.some((entry) => entry.phase === 'done'));
   assert.equal(listMinecraftVersions(gameDir).some((entry) => entry.id === '1.20.1' && entry.loader === 'vanilla'), true);
   assert.ok(requestedUrls.some((url) => url.startsWith('https://resources.download.minecraft.net/')));
+});
+
+test('offline local account validates username and PNG skin, persists, and creates a legacy offline session', async (t) => {
+  const dataDir = tempDir(t);
+  const manager = new MinecraftAuthManager({ dataDir });
+  await manager.load();
+  assert.equal(manager.getMode(), 'online');
+  assert.equal(manager.getAccount(), null);
+  assert.match(offlineUuid('OfflineAlex'), /^[0-9a-f]{8}-[0-9a-f]{4}-3[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(offlineUuid('OfflineAlex'), offlineUuid('OfflineAlex'));
+  assert.notEqual(offlineUuid('OfflineAlex'), offlineUuid('OfflineBob'));
+  assert.throws(() => manager.saveLocalAccount({ username: 'bad name', skinPath: '' }), /no spaces/);
+
+  const skin = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(skin, 0);
+  skin.writeUInt32BE(64, 16);
+  skin.writeUInt32BE(64, 20);
+  const invalidSkin = Buffer.from(skin);
+  invalidSkin.writeUInt32BE(128, 20);
+  const invalidPath = path.join(dataDir, 'bad-skin.png');
+  fs.writeFileSync(invalidPath, invalidSkin);
+  assert.throws(() => manager.saveLocalAccount({ username: 'Alex', skinPath: invalidPath }), /64×64 or 64×32/);
+  const skinPath = path.join(dataDir, 'source-skin.png');
+  fs.writeFileSync(skinPath, skin);
+
+  const saved = manager.saveLocalAccount({ username: 'OfflineAlex', skinPath });
+  assert.equal(saved.mode, 'online');
+  assert.equal(saved.account, null);
+  assert.equal(saved.localAccount.username, 'OfflineAlex');
+  assert.ok(saved.localAccount.skinPath.startsWith(dataDir));
+  assert.ok(fs.existsSync(saved.localAccount.skinPath));
+
+  manager.setMode('offline');
+  assert.deepEqual(manager.getAccount(), { id: offlineUuid('OfflineAlex'), name: 'OfflineAlex', mode: 'offline' });
+  const session = await manager.ensureSession();
+  assert.equal(session.name, 'OfflineAlex');
+  assert.equal(session.id, offlineUuid('OfflineAlex'));
+  assert.equal(session.accessToken, '0');
+  assert.equal(session.userType, 'legacy');
+  assert.equal(manager.getOfflineProfile().skinDataUrl.startsWith('data:image/png;base64,'), true);
+
+  const reloaded = new MinecraftAuthManager({ dataDir });
+  await reloaded.load();
+  assert.equal(reloaded.getMode(), 'offline');
+  assert.equal(reloaded.getAccount().name, 'OfflineAlex');
+  assert.equal(reloaded.getAccount().mode, 'offline');
+  assert.equal(reloaded.getLocalAccount().skinPath, saved.localAccount.skinPath);
+  reloaded.setMode('online');
+  assert.equal(reloaded.getAccount(), null);
+  await assert.rejects(() => reloaded.ensureSession(), /Sign in with a Microsoft account/);
+  reloaded.setMode('offline');
+  assert.equal(reloaded.getAccount().mode, 'offline');
+});
+
+test('Fabric mod base installs online from official meta APIs and becomes a listed mod base', async (t) => {
+  const gameDir = path.join(tempDir(t), '.minecraft');
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.writeFileSync(
+    path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'),
+    JSON.stringify({ id: '1.20.1', type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [], arguments: { jvm: [], game: [] } }),
+  );
+  const sha1 = (buffer) => createHash('sha1').update(buffer).digest('hex');
+  const loaderJar = Buffer.from('fabric-loader-jar');
+  const asmJar = Buffer.from('asm-jar');
+  const metaUrl = 'https://meta.fabricmc.net/v2/versions/loader/1.20.1';
+  const profileUrl = 'https://meta.fabricmc.net/v2/versions/loader/1.20.1/0.16.0/profile/json';
+  const loaderUrl = 'https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.16.0/fabric-loader-0.16.0.jar';
+  const asmUrl = 'https://maven.fabricmc.net/org/ow2/asm/asm/9.7/asm-9.7.jar';
+  const profile = {
+    id: 'fabric-loader-0.16.0-1.20.1',
+    inheritsFrom: '1.20.1',
+    type: 'release',
+    mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+    arguments: { jvm: ['-DFabricMcEmu=net.minecraft.client.main.Main'], game: [] },
+    libraries: [
+      { name: 'net.fabricmc:fabric-loader:0.16.0', url: 'https://maven.fabricmc.net/', sha1: sha1(loaderJar), size: loaderJar.length },
+      { name: 'org.ow2.asm:asm:9.7', url: 'https://maven.fabricmc.net/' },
+    ],
+  };
+  const fetchImpl = async (url) => {
+    if (url === metaUrl) {
+      return new Response(JSON.stringify([
+        { loader: { version: '0.17.0-beta', stable: false } },
+        { loader: { version: '0.16.0', stable: true } },
+      ]), { status: 200 });
+    }
+    if (url === profileUrl) return new Response(JSON.stringify(profile), { status: 200 });
+    if (url === loaderUrl) return new Response(loaderJar, { status: 200 });
+    if (url === asmUrl) return new Response(asmJar, { status: 200 });
+    throw new Error('unexpected loader URL ' + url);
+  };
+  const progress = [];
+  const result = await installMinecraftLoader({
+    loader: 'fabric',
+    gameVersion: '1.20.1',
+    gameDir,
+    fetchImpl,
+    onProgress: (entry) => progress.push(entry),
+  });
+  assert.equal(result.loader, 'fabric');
+  assert.equal(result.versionId, 'fabric-loader-0.16.0-1.20.1');
+  assert.equal(result.loaderVersion, '0.16.0');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(gameDir, 'versions', result.versionId, `${result.versionId}.json`), 'utf8')).inheritsFrom, '1.20.1');
+  assert.deepEqual(fs.readFileSync(path.join(gameDir, 'libraries', 'net', 'fabricmc', 'fabric-loader', '0.16.0', 'fabric-loader-0.16.0.jar')), loaderJar);
+  assert.deepEqual(fs.readFileSync(path.join(gameDir, 'libraries', 'org', 'ow2', 'asm', 'asm', '9.7', 'asm-9.7.jar')), asmJar);
+  assert.equal(listMinecraftVersions(gameDir).some((entry) => entry.id === result.versionId && entry.loader === 'fabric' && entry.inheritsFrom === '1.20.1'), true);
+  assert.ok(progress.some((entry) => entry.phase === 'loader-libraries' && entry.current === 2 && entry.total === 2));
+  await assert.rejects(
+    () => installMinecraftLoader({ loader: 'fabric', gameVersion: '1.20.1', gameDir: path.join(tempDir(t), 'missing'), fetchImpl }),
+    /Install Minecraft 1\.20\.1 before installing fabric/,
+  );
 });

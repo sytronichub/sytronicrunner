@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 export const MICROSOFT_CLIENT_ID = '00000000402b5328';
 export const MICROSOFT_SCOPE = 'XboxLive.signin offline_access';
@@ -18,6 +19,35 @@ const XSTS_ERRORS = {
   2148916235: 'Xbox Live is not available in this account’s country or region.',
   2148916238: 'This is a child account and needs to be added to a Microsoft family group.',
 };
+
+/** Java's UUID.nameUUIDFromBytes("OfflinePlayer:" + name). */
+export function offlineUuid(username) {
+  const bytes = crypto.createHash('md5').update(`OfflinePlayer:${username}`, 'utf8').digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x30;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function validateOfflineSkin(filePath) {
+  const resolved = path.resolve(String(filePath || ''));
+  let bytes;
+  try {
+    bytes = fs.readFileSync(resolved);
+  } catch {
+    throw new Error('The selected skin file could not be read.');
+  }
+  if (bytes.length > 2 * 1024 * 1024) throw new Error('Choose a PNG skin file smaller than 2 MB.');
+  if (!bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    throw new Error('Choose a PNG skin file.');
+  }
+  const width = bytes.length >= 24 ? bytes.readUInt32BE(16) : 0;
+  const height = bytes.length >= 24 ? bytes.readUInt32BE(20) : 0;
+  if (width !== 64 || (height !== 64 && height !== 32)) {
+    throw new Error('Minecraft skins must be a 64×64 or 64×32 PNG.');
+  }
+  return { bytes, resolved };
+}
 
 async function safeJson(response) {
   try {
@@ -216,27 +246,64 @@ export class MinecraftAuthManager {
     this.safeStorage = safeStorage;
     this.fetchImpl = fetchImpl;
     this.file = path.join(dataDir, 'minecraft-account.json');
+    this.localFile = path.join(dataDir, 'minecraft-local-account.json');
     this.state = null;
     this.pending = null;
     this.persisted = false;
+    this.mode = 'online';
+    this.localAccount = null;
   }
 
   async load() {
+    if (fs.existsSync(this.file) && this.safeStorage?.isEncryptionAvailable?.()) {
+      try {
+        const stored = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+        if (stored?.data && stored?.encrypted) {
+          const decrypted = this.safeStorage.decryptString(Buffer.from(stored.data, 'base64'));
+          const state = JSON.parse(decrypted);
+          if (state?.refreshToken && state?.account?.id && state?.account?.name) {
+            this.state = state;
+            this.persisted = true;
+          }
+        }
+      } catch {
+        this.state = null;
+        this.persisted = false;
+      }
+    }
     try {
-      if (!fs.existsSync(this.file) || !this.safeStorage?.isEncryptionAvailable?.()) return null;
-      const stored = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (!stored?.data || !stored?.encrypted) return null;
-      const decrypted = this.safeStorage.decryptString(Buffer.from(stored.data, 'base64'));
-      const state = JSON.parse(decrypted);
-      if (state?.refreshToken && state?.account?.id && state?.account?.name) {
-        this.state = state;
-        this.persisted = true;
+      if (fs.existsSync(this.localFile)) {
+        const local = JSON.parse(fs.readFileSync(this.localFile, 'utf8'));
+        this.mode = local?.mode === 'offline' ? 'offline' : 'online';
+        if (local?.username) {
+          this.localAccount = {
+            username: String(local.username),
+            skinPath: local.skinPath && fs.existsSync(local.skinPath) ? String(local.skinPath) : '',
+          };
+        }
       }
     } catch {
-      this.state = null;
-      this.persisted = false;
+      this.localAccount = null;
+      this.mode = 'online';
     }
     return this.state;
+  }
+
+  saveLocalConfig() {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.writeFileSync(
+        this.localFile,
+        JSON.stringify({
+          mode: this.mode,
+          username: this.localAccount?.username || '',
+          skinPath: this.localAccount?.skinPath || '',
+        }),
+        'utf8',
+      );
+    } catch {
+      /* the in-memory local account still works if the data folder is read-only */
+    }
   }
 
   save() {
@@ -259,11 +326,88 @@ export class MinecraftAuthManager {
     }
   }
 
+  getMode() {
+    return this.mode;
+  }
+
+  getLocalAccount() {
+    return this.localAccount ? { ...this.localAccount } : null;
+  }
+
   getAccount() {
-    return this.state?.account ? { id: this.state.account.id, name: this.state.account.name } : null;
+    if (this.mode === 'offline') {
+      const username = this.localAccount?.username;
+      return username ? { id: offlineUuid(username), name: username, mode: 'offline' } : null;
+    }
+    return this.state?.account ? { id: this.state.account.id, name: this.state.account.name, mode: 'online' } : null;
+  }
+
+  getState() {
+    return { mode: this.mode, account: this.getAccount(), localAccount: this.getLocalAccount() };
+  }
+
+  setMode(mode) {
+    if (mode !== 'online' && mode !== 'offline') throw new Error('Choose online or offline Minecraft mode.');
+    this.mode = mode;
+    this.saveLocalConfig();
+    return { mode: this.mode, account: this.getAccount() };
+  }
+
+  saveLocalAccount({ username, skinPath } = {}) {
+    const name = String(username || '').trim();
+    if (!name) throw new Error('Enter an offline username first.');
+    if (name.length > 16 || /[\s\u0000-\u001f<>:"/\\|?*]/.test(name)) {
+      throw new Error('Offline usernames must be 1–16 characters with no spaces or reserved symbols.');
+    }
+    let nextSkin = this.localAccount?.skinPath || '';
+    if (skinPath !== undefined) {
+      const raw = String(skinPath || '').trim();
+      if (!raw) nextSkin = '';
+      else {
+        const { bytes } = validateOfflineSkin(raw);
+        const skinsDir = path.join(this.dataDir, 'minecraft-skins');
+        fs.mkdirSync(skinsDir, { recursive: true });
+        const hash = crypto.createHash('sha1').update(bytes).digest('hex');
+        const dest = path.join(skinsDir, `${hash}.png`);
+        fs.writeFileSync(dest, bytes);
+        nextSkin = dest;
+      }
+    }
+    this.localAccount = { username: name, skinPath: nextSkin };
+    this.saveLocalConfig();
+    return { mode: this.mode, account: this.getAccount(), localAccount: this.getLocalAccount() };
+  }
+
+  getOfflineSession() {
+    const username = this.localAccount?.username;
+    if (!username) throw new Error('Enter a local offline username first.');
+    return {
+      id: offlineUuid(username),
+      name: username,
+      accessToken: '0',
+      xuid: '',
+      userType: 'legacy',
+      mode: 'offline',
+    };
+  }
+
+  getOfflineProfile() {
+    const username = this.localAccount?.username;
+    if (!username) return null;
+    let skinDataUrl = null;
+    if (this.localAccount.skinPath && fs.existsSync(this.localAccount.skinPath)) {
+      try {
+        skinDataUrl = `data:image/png;base64,${fs.readFileSync(this.localAccount.skinPath).toString('base64')}`;
+      } catch {
+        skinDataUrl = null;
+      }
+    }
+    return { id: offlineUuid(username), name: username, mode: 'offline', skinDataUrl };
   }
 
   async startLogin() {
+    this.mode = 'online';
+    this.saveLocalConfig();
     const prompt = await requestDeviceCode({ fetchImpl: this.fetchImpl });
     this.pending = { ...prompt, expiresAt: Date.now() + prompt.expiresIn * 1000 };
     return {
@@ -292,11 +436,14 @@ export class MinecraftAuthManager {
     });
     this.state = state;
     this.pending = null;
+    this.mode = 'online';
+    this.saveLocalConfig();
     this.save();
     return { status: 'success', account: this.getAccount() };
   }
 
   async ensureSession() {
+    if (this.mode === 'offline') return this.getOfflineSession();
     if (this.state?.accessToken && this.state.account && this.state.expiresAt > Date.now() + 60_000) {
       return {
         id: this.state.account.id,

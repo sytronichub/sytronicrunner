@@ -3349,6 +3349,57 @@ code {
   transition: width 0.18s ease;
 }
 
+.minecraft-mode-switch {
+  display: inline-flex;
+  flex: none;
+}
+
+.minecraft-mode-switch button {
+  padding: 6px 11px;
+  font-size: 11px;
+}
+
+.minecraft-offline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.minecraft-offline-fields {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.65fr) minmax(260px, 1.35fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.minecraft-offline-fields .form-field {
+  margin: 0;
+}
+
+.minecraft-offline-help {
+  margin: 0;
+}
+
+.minecraft-offline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.minecraft-offline-ready {
+  font-size: 11px;
+  color: #4e6b50;
+}
+
+@media (max-width: 760px) {
+  .minecraft-offline-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

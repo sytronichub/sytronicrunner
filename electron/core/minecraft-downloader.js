@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { findJavaExecutable, listMinecraftVersions } from './minecraft.js';
 
 export const MINECRAFT_MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 const ASSET_OBJECT_BASE = 'https://resources.download.minecraft.net/';
@@ -22,7 +24,14 @@ function isAllowedMinecraftUrl(raw) {
     host === 'launchermeta.mojang.com' ||
     host === 'launcher.mojang.com' ||
     host === 'libraries.minecraft.net' ||
-    host === 'resources.download.minecraft.net'
+    host === 'resources.download.minecraft.net' ||
+    host === 'maven.fabricmc.net' ||
+    host === 'meta.fabricmc.net' ||
+    host === 'maven.quiltmc.org' ||
+    host === 'meta.quiltmc.org' ||
+    host === 'maven.minecraftforge.net' ||
+    host === 'files.minecraftforge.net' ||
+    host === 'maven.neoforged.net'
   );
 }
 
@@ -36,7 +45,7 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.1', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.2', Accept: '*/*' },
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -258,4 +267,211 @@ export async function downloadMinecraftVersion({
   return { versionId, gameDir: root, assetsIndex: assetIndexId, libraries: libraryFiles.length, assets: uniqueAssets.length };
 }
 
-export const minecraftDownloadInternals = { isAllowedMinecraftUrl, sha1Of };
+export const MINECRAFT_LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge'];
+
+function numericVersionPart(value) {
+  return String(value || '')
+    .split(/[.\-+_]/)
+    .map((part) => Number.parseInt(part, 10))
+    .filter((part) => Number.isFinite(part));
+}
+
+function compareNumericVersions(left, right) {
+  const a = numericVersionPart(left);
+  const b = numericVersionPart(right);
+  for (let index = 0; index < Math.max(a.length, b.length, 3); index += 1) {
+    if ((a[index] || 0) !== (b[index] || 0)) return (a[index] || 0) - (b[index] || 0);
+  }
+  return 0;
+}
+
+function resolveConsoleJava(javaPath, gameDir) {
+  let candidate;
+  try {
+    candidate = findJavaExecutable({ javaPath: javaPath || '' }, gameDir);
+  } catch {
+    throw new Error('Java was not found. Choose java.exe or javaw.exe in the Minecraft profile before installing Forge or NeoForge.');
+  }
+  const consoleJava = candidate.replace(/javaw(\.exe)?$/i, 'java$1');
+  return fs.existsSync(consoleJava) ? consoleJava : candidate;
+}
+
+function runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, loaderLabel, clientFlag = '--installClient') {
+  return new Promise((resolve, reject) => {
+    onProgress?.({ phase: 'installer', current: 0, total: 1, label: loaderLabel });
+    let output = '';
+    let child;
+    try {
+      child = spawn(javaExecutable, ['-jar', installerPath, clientFlag, gameDir], {
+        cwd: gameDir,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      reject(new Error(`Could not start the ${loaderLabel} installer: ${error.message}`));
+      return;
+    }
+    const append = (chunk) => {
+      output = (output + String(chunk)).slice(-8000);
+    };
+    child.stdout?.on('data', append);
+    child.stderr?.on('data', append);
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      reject(new Error(`${loaderLabel} installer timed out after 8 minutes.`));
+    }, 8 * 60 * 1000);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(new Error(`Could not start the ${loaderLabel} installer: ${error.message}`));
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(output);
+      else reject(new Error(`${loaderLabel} installer failed (exit code ${code ?? signal ?? 'unknown'}). ${output.trim().slice(-700)}`));
+    });
+  });
+}
+
+function installedLoaderVersionId(gameDir, loader, gameVersion, preferredVersion = '') {
+  try {
+    const versions = listMinecraftVersions(gameDir)
+      .filter((version) => version.loader === loader && version.inheritsFrom === gameVersion)
+      .map((version) => ({
+        id: version.id,
+        mtime: fs.statSync(path.join(gameDir, 'versions', version.id, `${version.id}.json`)).mtimeMs,
+      }))
+      .sort((a, b) => b.mtime - a.mtime);
+    if (preferredVersion) {
+      const preferred = versions.find((version) => version.id.toLowerCase().includes(String(preferredVersion).toLowerCase()));
+      if (preferred) return preferred.id;
+    }
+    return versions[0]?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+async function installFabricOrQuilt({ loader, gameVersion, gameDir, fetchImpl, onProgress }) {
+  const fabric = loader === 'fabric';
+  const metaBase = fabric ? 'https://meta.fabricmc.net/v2' : 'https://meta.quiltmc.org/v3';
+  const defaultMaven = fabric ? 'https://maven.fabricmc.net/' : 'https://maven.quiltmc.org/repository/release/';
+  const label = fabric ? 'Fabric' : 'Quilt';
+  const list = await fetchJson(fetchImpl, `${metaBase}/versions/loader/${encodeURIComponent(gameVersion)}`);
+  if (!Array.isArray(list) || list.length === 0) throw new Error(`${label} does not offer a loader for Minecraft ${gameVersion}.`);
+  const selected = list.find((entry) => entry?.loader?.stable === true) || list.find((entry) => entry?.loader?.version) || list[0];
+  const loaderVersion = String(selected?.loader?.version || '');
+  if (!loaderVersion) throw new Error(`${label} loader metadata could not be read.`);
+  const profile = await fetchJson(
+    fetchImpl,
+    `${metaBase}/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`,
+  );
+  if (!profile?.id || !Array.isArray(profile.libraries)) throw new Error(`${label} loader profile could not be read.`);
+  const libraries = profile.libraries || [];
+  let downloaded = 0;
+  onProgress?.({ phase: 'loader-libraries', current: 0, total: libraries.length, label });
+  for (const library of libraries) {
+    const relative = mavenPath(library.name);
+    if (!relative) continue;
+    const base = String(library.url || defaultMaven).replace(/\/?$/, '/');
+    await writeFileVerified({
+      fetchImpl,
+      url: `${base}${relative.split(path.sep).join('/')}`,
+      dest: path.join(gameDir, 'libraries', relative),
+      sha1: library.sha1 || '',
+      size: Number.isFinite(library.size) ? library.size : null,
+      label: library.name,
+    });
+    downloaded += 1;
+    onProgress?.({ phase: 'loader-libraries', current: downloaded, total: libraries.length, label });
+  }
+  const versionDir = path.join(gameDir, 'versions', String(profile.id));
+  fs.mkdirSync(versionDir, { recursive: true });
+  fs.writeFileSync(path.join(versionDir, `${profile.id}.json`), JSON.stringify(profile, null, 2), 'utf8');
+  return { loader, versionId: String(profile.id), loaderVersion, baseVersion: gameVersion, libraries: downloaded };
+}
+
+async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaPath, onProgress }) {
+  const label = loader === 'forge' ? 'Forge' : 'NeoForge';
+  let version;
+  let installerUrl;
+  if (loader === 'forge') {
+    const metadata = (await fetchBytes(fetchImpl, 'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml')).toString('utf8');
+    const prefix = `${gameVersion}-`;
+    const candidates = [...metadata.matchAll(/<version>([^<]+)<\/version>/g)]
+      .map((match) => match[1])
+      .filter((item) => item.startsWith(prefix) && !/-(mdk|sources|javadoc|userdev|shim)(-|$)/i.test(item))
+      .map((item) => item.slice(prefix.length))
+      .filter((item) => /^\d/.test(item))
+      .sort(compareNumericVersions);
+    version = candidates[candidates.length - 1];
+    if (!version) throw new Error(`Forge does not offer a loader for Minecraft ${gameVersion}.`);
+    const full = `${gameVersion}-${version}`;
+    installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${encodeURIComponent(full)}/forge-${encodeURIComponent(full)}-installer.jar`;
+  } else {
+    const metadata = (await fetchBytes(fetchImpl, 'https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml')).toString('utf8');
+    const parts = String(gameVersion).split('.');
+    const prefix = parts[0] === '1' ? `${parts[1]}.${parts[2] || '0'}.` : '';
+    if (!prefix) throw new Error(`NeoForge does not offer a loader for Minecraft ${gameVersion}.`);
+    const all = [...metadata.matchAll(/<version>([^<]+)<\/version>/g)].map((match) => match[1]).filter((item) => item.startsWith(prefix));
+    const stable = all.filter((item) => /^\d+\.\d+\.\d+$/.test(item));
+    const candidates = (stable.length > 0 ? stable : all).sort(compareNumericVersions);
+    version = candidates[candidates.length - 1];
+    if (!version) throw new Error(`NeoForge does not offer a loader for Minecraft ${gameVersion}.`);
+    installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${encodeURIComponent(version)}/neoforge-${encodeURIComponent(version)}-installer.jar`;
+  }
+  const installerDir = path.join(gameDir, 'libraries', '.sytronic-installers');
+  const installerPath = path.join(installerDir, `${loader}-${version}-installer.jar`);
+  onProgress?.({ phase: 'loader-download', current: 0, total: 1, label });
+  await writeFileVerified({ fetchImpl, url: installerUrl, dest: installerPath, label: `${label} installer` });
+  onProgress?.({ phase: 'loader-download', current: 1, total: 1, label });
+  const javaExecutable = resolveConsoleJava(javaPath, gameDir);
+  if (!fs.existsSync(path.join(gameDir, 'launcher_profiles.json'))) {
+    fs.writeFileSync(
+      path.join(gameDir, 'launcher_profiles.json'),
+      JSON.stringify({ profiles: {}, selectedProfile: '', version: 3 }, null, 2),
+      'utf8',
+    );
+  }
+  try {
+    await runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, label);
+  } catch (error) {
+    if (!/unknown|unrecognized|invalid|usage/i.test(String(error?.message || ''))) throw error;
+    // Some installer generations use a hyphenated --install-client flag.
+    await runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, label, '--install-client');
+  }
+  const versionId = installedLoaderVersionId(gameDir, loader, gameVersion, version);
+  if (!versionId) throw new Error(`${label} finished but no installed profile was found.`);
+  try {
+    fs.rmSync(installerPath, { force: true });
+  } catch {
+    /* keep installer cache on cleanup failure */
+  }
+  return { loader, versionId, loaderVersion: version, baseVersion: gameVersion };
+}
+
+/** Install a Fabric, Quilt, Forge, or NeoForge mod base into an existing .minecraft folder. */
+export async function installMinecraftLoader({
+  loader,
+  gameVersion,
+  gameDir,
+  fetchImpl = globalThis.fetch,
+  javaPath = '',
+  onProgress = null,
+} = {}) {
+  if (!MINECRAFT_LOADERS.includes(loader) || loader === 'vanilla') throw new Error('Choose Fabric, Quilt, Forge, or NeoForge as the mod base.');
+  if (!gameVersion) throw new Error('Choose a Minecraft version for the mod base.');
+  const root = path.resolve(String(gameDir || ''));
+  if (!gameDir || !path.isAbsolute(String(gameDir))) throw new Error('Choose a Minecraft folder first.');
+  const baseJson = path.join(root, 'versions', String(gameVersion), `${gameVersion}.json`);
+  if (!fs.existsSync(baseJson)) throw new Error(`Install Minecraft ${gameVersion} before installing ${loader}.`);
+  if (loader === 'fabric' || loader === 'quilt') {
+    return installFabricOrQuilt({ loader, gameVersion, gameDir: root, fetchImpl, onProgress });
+  }
+  return installForgeLike({ loader, gameVersion, gameDir: root, fetchImpl, javaPath, onProgress });
+}
+
+export const minecraftDownloadInternals = { isAllowedMinecraftUrl, sha1Of, compareNumericVersions };

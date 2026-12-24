@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('sytronic', {
   openMinecraftLogin: () => invoke('minecraft:open-login'),
   logoutMinecraft: () => invoke('minecraft:logout'),
   getMinecraftProfile: () => invoke('minecraft:profile-info'),
+  setMinecraftAccountMode: (mode) => invoke('minecraft:set-mode', mode),
+  pickMinecraftSkin: () => invoke('dialog:pick-minecraft-skin'),
+  saveMinecraftOfflineAccount: (input) => invoke('minecraft:save-local-account', input),
 
   updateSettings: (patch) => invoke('settings:update', patch),
   openDataFolder: () => invoke('app:open-data-folder'),

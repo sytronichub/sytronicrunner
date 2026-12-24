@@ -14,7 +14,8 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 - **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves, plus **Minecraft: Java Edition**. Anime-game profiles record one of three editions: **China**, **International**, or **Not edition-specific** (the default).
 - **Clean launch:** every profile has **Launch without mods**. For 3DMigoto / XXMI profiles this starts the game executable directly, bypassing the mod loader and removing previously managed staging; for Minecraft it starts the vanilla parent version with no managed mods.
-- **Minecraft: Java Edition:** choose your own `.minecraft` folder (auto-detection helper and browse button), pick an installed vanilla version or a **mod base** such as Fabric, Quilt, Forge, or NeoForge, and optionally choose Java. **Online versions** downloads any release or snapshot offered by Mojang's official version manifest (client, libraries, natives, asset index, and assets) into the download location you choose. A **User profile** page appears in the Workspace navigation for Minecraft, with Microsoft account state, player name, UUID, edition/account type, and a rendered character skin preview.
+- **Minecraft: Java Edition:** choose one of two sources in the profile editor — an existing `.minecraft` folder, or **Online download** into any chosen folder where Sytronic Runner creates `.minecraft` automatically. Pick an installed vanilla version or a **mod base** such as Fabric, Quilt, Forge, or NeoForge, and optionally choose Java. Online download can also install Fabric, Quilt, Forge, or NeoForge as the mod base. A **User profile** page appears in the Workspace navigation for Minecraft, with account mode, player name, UUID, edition/account type, and a rendered character skin preview.
+- **Minecraft offline mode:** switch between **Online (Microsoft)** and **Offline** at any time in the account panel. Offline mode needs only a local username (1–16 characters) and an optional 64×64 or 64×32 PNG skin; it launches with a local offline UUID and no Microsoft sign-in or ownership check. The User profile page shows the offline user, launch mode, and local skin preview. Online Microsoft sign-in remains available and its encrypted tokens are kept while you switch modes.
 - **Minecraft mods, resource packs, and shaders:** in Library choose **Add .jar mods**, **Add resource packs**, or **Add shader packs**. JAR metadata is read from `fabric.mod.json`, `quilt.mod.json`, `META-INF/mods.toml`, or `mcmod.info` when present. Armed files are copied into `.minecraft/mods`, `.minecraft/resourcepacks`, or `.minecraft/shaderpacks` with managed names; existing user files are left untouched. Shaders also need a shader loader such as Iris or OptiFine in your selected mod base, and packs still need to be selected in Minecraft's in-game options.
 - **User-chosen paths:** point a profile at its executable, a 3DMigoto loader folder, or an XXMI / custom launcher executable. Paths can be typed or picked with the native folder picker.
 - **Game images:** known presets (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves, Minecraft) use bundled official storefront game icons. For other games, adding or updating a profile extracts the icon embedded in its game `.exe` and uses it in the sidebar and launch panel. If neither is available, the generated geometric tile remains as a fallback.
@@ -33,7 +34,7 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.1-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.2-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -135,15 +136,19 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Minecraft: Java Edition
 
-- Add **Minecraft** from the game preset picker. Choose your `.minecraft` folder; it normally contains `versions`, `libraries`, `assets`, and `mods`. The folder can be picked with the native folder dialog.
+- Add **Minecraft** from the game preset picker. Choose a **Minecraft source**:
+  - **Installed Minecraft:** choose an existing `.minecraft` folder containing `versions`, `libraries`, `assets`, and `mods`.
+  - **Online download:** choose any download directory, then Sytronic Runner installs into `<chosen folder>\.minecraft` automatically — you do not need to select `.minecraft` yourself. After the download finishes, the profile switches to the installed list with the new version selected.
 - **Minecraft version / MOD base:** Sytronic Runner scans `versions/*/*.json` and groups installed loaders (Fabric, Quilt, Forge, NeoForge) separately from vanilla versions. Pick an installed loader version as your mod base to load JAR mods, or a vanilla version for no loader. Use **Refresh versions** after installing a loader.
-- **Online download & location:** in the Minecraft profile editor, choose **Download versions online** to load Mojang's official version list (release, snapshot, old beta/alpha entries). Search or select a version, choose the `.minecraft` **download location** with Browse, then press **Download selected version**. Sytronic Runner downloads and SHA-1-verifies the client jar, the version JSON, library artifacts, the current OS's native classifiers, the asset index, and all asset objects. Files that already match are reused and other versions in the folder are kept. The new version is selected automatically when the download finishes. A download progress bar reports the current phase. This installs vanilla versions only; Java, Fabric, Quilt, Forge, and NeoForge are not downloaded or installed by this button (use their own installers, then Refresh versions).
+- **Online download & location:** choose **Online download**, pick a download directory, then load Mojang's official version list (release, snapshot, old beta/alpha entries). Search or select a version and press **Download selected version**. Sytronic Runner downloads and SHA-1-verifies the client jar, the version JSON, library artifacts, the current OS's native classifiers, the asset index, and all asset objects. Files that already match are reused and other versions in the folder are kept. The target path is shown as `<directory>\.minecraft`; the new version is selected automatically when the download finishes. A progress bar reports the current phase.
+- **Online mod bases:** in the online-download panel, pick an optional **MOD base** before downloading: **Fabric** and **Quilt** are installed from their official Meta APIs (latest stable loader); **Forge** and **NeoForge** download the official installer and run it with Java (`--installClient <folder>`, with a fallback flag for installer generations that use `--install-client`). These installers need more time and network traffic. If no Java is configured, set a Java executable in the profile first (or provide one through `JAVA_HOME` / `PATH` / a runtime inside the Minecraft folder). Existing files and other versions are kept.
 - **Java:** optionally pick `javaw.exe` / `java.exe`. Left empty, Sytronic Runner checks `JAVA_HOME`, `PATH`, and a runtime under the chosen Minecraft folder.
+- **Offline launch (local account):** in the account panel choose **Offline**. Enter a local username (1–16 characters, no spaces or reserved symbols) and optionally choose a PNG skin (64×64 or 64×32). The skin is copied into the app data folder and previewed in User profile. Offline launch uses the standard offline UUID (UUID v3 from `OfflinePlayer:<name>`), access token `0`, and `legacy` user type. No Microsoft sign-in or ownership check is performed. Switching back to **Online** keeps both the offline data and any signed-in Microsoft account; you can switch back and forth at any time. Vanilla offline mode does not upload local skins: use a local-skin mod such as CustomSkinLoader in your mod base if you want the skin to appear in-game.
 - **Microsoft account:** sign in from the Minecraft account panel (Overview or User profile). The app uses Microsoft's device-code flow: a code is shown and Microsoft's sign-in page opens in your browser. Your password is entered only on Microsoft's page. The Microsoft → Xbox Live → XSTS → Minecraft services sign-in checks Java Edition ownership and gets your player name, UUID, and XUID. Access tokens are stored encrypted with Electron `safeStorage` in `data/minecraft-account.json` when encryption is available; nothing is stored in plain text. Sign out from the same panel.
 - **User profile:** while a Minecraft profile is active, Workspace navigation gains **User profile** (用户档案). It shows the signed-in Microsoft account, player name, UUID, Java Edition/account type, and a rendered front-view character + face preview built from the active Minecraft skin texture.
 - **MODs, resource packs, and shaders:** in Library choose **Add .jar mods**, **Add resource packs**, or **Add shader packs** and select one or more files. JAR metadata is read from `fabric.mod.json`, `quilt.mod.json`, `META-INF/mods.toml`, or `mcmod.info`; resource pack descriptions can come from `pack.mcmeta`. Missing fields stay hidden. Armed files are copied to `.minecraft/mods`, `.minecraft/resourcepacks`, or `.minecraft/shaderpacks` with `syt_<id>__<original>` managed names and cleaned up on the next staging or clean launch. Existing user files are left alone. Resource packs and shaders still need to be enabled in Minecraft's in-game settings; shaders also require Iris or OptiFine in the selected mod base.
 - **Launch:** Sytronic Runner builds the classpath and natives from the installed version JSON (including `inheritsFrom` for Fabric/Forge/etc.), checks the client jar, libraries, and asset index, and starts Java with the Microsoft session. If files are missing, it tells you to finish installing that version with the online download button or the official launcher. The launcher tracks the Java process as the running session.
-- **Platform scope:** Minecraft: Java Edition on Windows only. Bedrock Edition, automatic Java installation, automatic Microsoft account creation, and downloading mod loaders are not included.
+- **Platform scope:** Minecraft: Java Edition on Windows only. Bedrock Edition, automatic Java installation, and automatic Microsoft account creation are not included. Fabric and Quilt mod bases are installed directly; Forge and NeoForge require an available Java executable for their official installer.
 
 ## Languages
 
@@ -154,7 +159,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.1` matches the `v0.6.1` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.2` matches the `v0.6.2` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -187,6 +192,8 @@ The default data folder is `data` beside the executable for the portable build (
 | `deploy/minecraft-<profileId>.json` | Managed Minecraft JAR names currently staged in `.minecraft/mods`. |
 | `icons/<profileId>.png` | Icon extracted from the profile's game executable. |
 | `minecraft-account.json` | Encrypted Microsoft refresh/Minecraft access token and account identity (Electron `safeStorage`). |
+| `minecraft-local-account.json` | Active Minecraft account mode (online/offline), local offline username, and copied skin path. |
+| `minecraft-skins/<hash>.png` | App-owned copy of the offline local skin file. |
 | `minecraft-natives/<profileId>/` | Extracted native libraries for the next Minecraft launch. |
 | `update-cache/<version>/` | Verified in-app update zip, helper script, and update log. |
 | `tools/SytronicIconExtractor.exe` | Runtime copy of the bundled icon helper (Windows). |
@@ -260,7 +267,7 @@ tests/
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
-  minecraft.test.mjs      8 Minecraft folder/auth-chain/launch-argument/JAR/pack staging/online-downloader tests
+  minecraft.test.mjs      10 Minecraft auth-chain/offline-account/launch-argument/JAR/pack staging/online-downloader/Fabric-loader tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages
@@ -282,6 +289,8 @@ tests/
 | **Minecraft:** official game icon, installed version/mod base, clean launch, JAR mods, and Microsoft sign-in. | **User profile:** a Minecraft-only Workspace page; signed in it shows player info and the rendered skin. |
 | ![Minecraft online versions](docs/screenshots/minecraft-download.png) | |
 | **Online versions:** choose a release or snapshot and the `.minecraft` download location. | |
+| ![Minecraft offline profile](docs/screenshots/minecraft-offline-profile.png) | |
+| **Offline profile:** local username, online/offline switch, offline launch mode, and local skin preview. | |
 
 ## License
 

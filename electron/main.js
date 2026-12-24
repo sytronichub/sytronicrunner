@@ -15,7 +15,7 @@ import {
 } from './core/update-installer.js';
 import { isMinecraftProfile, listMinecraftVersions } from './core/minecraft.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
-import { downloadMinecraftVersion, fetchMinecraftManifest } from './core/minecraft-downloader.js';
+import { downloadMinecraftVersion, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
 const execFileAsync = promisify(execFile);
@@ -72,6 +72,14 @@ let helperPath = null;
 let systemLanguage = 'en';
 let rendererReady = false;
 let minecraftAuth = null;
+
+function syncMinecraftAuthState() {
+  if (!minecraftAuth || !service) return;
+  const state = minecraftAuth.getState();
+  service.minecraftAccount = state.account;
+  service.minecraftMode = state.mode;
+  service.minecraftLocalAccount = state.localAccount;
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -409,23 +417,36 @@ function registerIpc() {
   handle('minecraft:download-version', async (input = {}) => {
     const versionId = String(input.versionId || '');
     const gameDir = String(input.gameDir || '');
+    const loader = MINECRAFT_LOADERS.includes(input.loader) ? input.loader : 'vanilla';
     if (!versionId) throw new Error('Choose a Minecraft version to download.');
     if (!gameDir || !path.isAbsolute(gameDir)) throw new Error('Choose a Minecraft download folder first.');
     let lastSent = 0;
-    const result = await downloadMinecraftVersion({
-      versionId,
-      gameDir,
-      onProgress: (progress) => {
-        const now = Date.now();
-        if (now - lastSent > 150 || progress.phase === 'done' || progress.current >= progress.total) {
-          lastSent = now;
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('sytronic:minecraft-download-progress', progress);
-          }
+    const sendProgress = (progress) => {
+      const now = Date.now();
+      if (now - lastSent > 150 || progress.phase === 'done' || progress.phase === 'installer' && progress.current === 0 || progress.current >= progress.total) {
+        lastSent = now;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('sytronic:minecraft-download-progress', progress);
         }
-      },
-    });
-    return result;
+      }
+    };
+    const result = await downloadMinecraftVersion({ versionId, gameDir, onProgress: sendProgress });
+    let installedLoader = null;
+    if (loader !== 'vanilla') {
+      installedLoader = await installMinecraftLoader({
+        loader,
+        gameVersion: versionId,
+        gameDir: result.gameDir,
+        javaPath: String(input.javaPath || ''),
+        onProgress: sendProgress,
+      });
+    }
+    return {
+      ...result,
+      loader,
+      selectedVersionId: installedLoader?.versionId || versionId,
+      loaderVersion: installedLoader?.loaderVersion || '',
+    };
   });
 
   handle('minecraft:login-start', async () => {
@@ -447,7 +468,7 @@ function registerIpc() {
     if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
     const result = await minecraftAuth.pollLogin();
     if (result.status === 'success') {
-      service.minecraftAccount = minecraftAuth.getAccount();
+      syncMinecraftAuthState();
       service.emitChanged();
       minecraftLoginPrompt = null;
     }
@@ -470,13 +491,48 @@ function registerIpc() {
   handle('minecraft:logout', () => {
     if (!minecraftAuth) return false;
     minecraftAuth.logout();
-    service.minecraftAccount = null;
+    syncMinecraftAuthState();
     service.emitChanged();
     return true;
   });
 
+  handle('minecraft:set-mode', (mode) => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const result = minecraftAuth.setMode(mode);
+    syncMinecraftAuthState();
+    service.emitChanged();
+    return result;
+  });
+
+  handle('minecraft:save-local-account', (input) => {
+    if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    const result = minecraftAuth.saveLocalAccount(input || {});
+    syncMinecraftAuthState();
+    service.emitChanged();
+    return result;
+  });
+
+  handle('dialog:pick-minecraft-skin', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a Minecraft skin PNG',
+      properties: ['openFile'],
+      filters: [{ name: 'Minecraft skin PNG', extensions: ['png'] }],
+    });
+    return result.canceled ? null : result.filePaths[0] || null;
+  });
+
   handle('minecraft:profile-info', async () => {
     if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
+    if (minecraftAuth.getMode() === 'offline') {
+      const local = minecraftAuth.getOfflineProfile();
+      if (!local) throw new Error('Enter a local offline username first.');
+      return {
+        id: local.id,
+        name: local.name,
+        mode: 'offline',
+        skin: local.skinDataUrl ? { state: 'LOCAL', url: '', dataUrl: local.skinDataUrl } : null,
+      };
+    }
     const info = await minecraftAuth.getProfileInfo();
     const skin = info.skins.find((item) => item.state === 'ACTIVE') || info.skins[0] || null;
     let dataUrl = null;
@@ -502,6 +558,7 @@ function registerIpc() {
     return {
       id: info.id,
       name: info.name,
+      mode: 'online',
       skin: skin ? { state: skin.state, url: skin.url, dataUrl } : null,
     };
   });
@@ -533,7 +590,7 @@ function registerIpc() {
     if (isMinecraftProfile(profile)) {
       if (!minecraftAuth) throw new Error('Minecraft sign-in is not available.');
       const session = await minecraftAuth.ensureSession();
-      service.minecraftAccount = minecraftAuth.getAccount();
+      syncMinecraftAuthState();
       return service.launchProfile(profileId, { ...(options || {}), minecraftSession: session });
     }
     return service.launchProfile(profileId, options || {});
@@ -779,6 +836,7 @@ async function start() {
     /* A failed account read leaves the app signed out. */
   }
   service.minecraftAccount = minecraftAuth.getAccount();
+  syncMinecraftAuthState();
   helperPath = await prepareIconHelper();
   await ensureMissingProfileIcons();
   service.on('changed', () => {

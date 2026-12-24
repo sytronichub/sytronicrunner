@@ -86,6 +86,7 @@ export function MinecraftProfilePage() {
   const { t } = app;
   const profile = app.activeProfile;
   const account = app.data.runtime.minecraftAccount;
+  const localSkinPath = app.data.runtime.minecraftLocalAccount?.skinPath || '';
   const [info, setInfo] = useState<MinecraftProfileInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,10 +112,11 @@ export function MinecraftProfilePage() {
     void load();
     // Reload profile details when the signed-in Minecraft account changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account?.id]);
+  }, [account?.id, account?.mode, localSkinPath]);
 
   if (!profile) return null;
   const skin = info?.skin?.dataUrl || null;
+  const accountMode = info?.mode || account?.mode || 'online';
 
   return (
     <div className="page page--minecraft-profile">
@@ -133,7 +135,9 @@ export function MinecraftProfilePage() {
             )}
           </div>
           <div className="minecraft-profile-info">
-            <div className="eyebrow">{t('minecraft.profileEyebrow')}</div>
+            <div className="eyebrow">
+              {t(accountMode === 'offline' ? 'minecraft.profileEyebrowOffline' : 'minecraft.profileEyebrow')}
+            </div>
             <h2>{info?.name || account.name}</h2>
             <dl className="minecraft-profile-facts">
               <div>
@@ -152,12 +156,18 @@ export function MinecraftProfilePage() {
               </div>
               <div>
                 <dt>{t('minecraft.accountType')}</dt>
-                <dd>{t('minecraft.microsoftAccount')}</dd>
+                <dd>{t(accountMode === 'offline' ? 'minecraft.offlineAccount' : 'minecraft.microsoftAccount')}</dd>
+              </div>
+              <div>
+                <dt>{t('minecraft.launchMode')}</dt>
+                <dd>{t(accountMode === 'offline' ? 'minecraft.modeOfflineLabel' : 'minecraft.modeOnlineLabel')}</dd>
               </div>
             </dl>
             {info?.skin ? (
               <p className="minecraft-skin-caption">
-                {t('minecraft.skinActive', { state: info.skin.state === 'ACTIVE' ? t('minecraft.skinActiveState') : info.skin.state || '—' })}
+                {accountMode === 'offline'
+                  ? t('minecraft.offlineSkinLoaded')
+                  : t('minecraft.skinActive', { state: info.skin.state === 'ACTIVE' ? t('minecraft.skinActiveState') : info.skin.state || '—' })}
               </p>
             ) : null}
             {error ? (

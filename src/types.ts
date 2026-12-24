@@ -112,12 +112,22 @@ export interface RuntimeState {
   platform: string;
   systemLanguage: 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
   minecraftAccount: MinecraftAccount | null;
+  minecraftMode: 'online' | 'offline';
+  minecraftLocalAccount: MinecraftLocalAccount | null;
 }
 
 export interface MinecraftAccount {
   id: string;
   name: string;
+  mode: 'online' | 'offline';
 }
+
+export interface MinecraftLocalAccount {
+  username: string;
+  skinPath: string;
+}
+
+export type MinecraftLoaderType = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge';
 
 export interface MinecraftVersionInfo {
   id: string;
@@ -137,6 +147,7 @@ export interface MinecraftLoginPrompt {
 export interface MinecraftProfileInfo {
   id: string;
   name: string;
+  mode: 'online' | 'offline';
   skin: { state: string; url: string; dataUrl: string | null } | null;
 }
 
@@ -154,7 +165,16 @@ export interface MinecraftManifest {
 }
 
 export interface MinecraftDownloadProgress {
-  phase: 'manifest' | 'client' | 'libraries' | 'asset-index' | 'assets' | 'done';
+  phase:
+    | 'manifest'
+    | 'client'
+    | 'libraries'
+    | 'asset-index'
+    | 'assets'
+    | 'done'
+    | 'loader-libraries'
+    | 'loader-download'
+    | 'installer';
   current: number;
   total: number;
   label?: string;
@@ -216,8 +236,25 @@ export interface SytronicBridge {
   logoutMinecraft(): Promise<boolean>;
   getMinecraftProfile(): Promise<MinecraftProfileInfo>;
   getMinecraftManifest(): Promise<MinecraftManifest>;
-  downloadMinecraftVersion(input: { versionId: string; gameDir: string }): Promise<{ versionId: string; gameDir: string }>;
+  downloadMinecraftVersion(input: {
+    versionId: string;
+    gameDir: string;
+    loader?: MinecraftLoaderType;
+    javaPath?: string;
+  }): Promise<{
+    versionId: string;
+    gameDir: string;
+    selectedVersionId?: string;
+    loaderVersion?: string;
+  }>;
   onMinecraftDownloadProgress(callback: (progress: MinecraftDownloadProgress) => void): () => void;
+  setMinecraftAccountMode(mode: 'online' | 'offline'): Promise<{ mode: 'online' | 'offline'; account: MinecraftAccount | null }>;
+  pickMinecraftSkin(): Promise<string | null>;
+  saveMinecraftOfflineAccount(input: { username: string; skinPath: string }): Promise<{
+    mode: 'online' | 'offline';
+    account: MinecraftAccount | null;
+    localAccount: MinecraftLocalAccount | null;
+  }>;
 }
 
 declare global {

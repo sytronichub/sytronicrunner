@@ -32,7 +32,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.1', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.2', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -42,6 +42,8 @@ export class RunnerService extends EventEmitter {
     this.running = new Map();
     this.presetIcons = new Map();
     this.minecraftAccount = null;
+    this.minecraftMode = 'online';
+    this.minecraftLocalAccount = null;
     for (const preset of PRESETS) {
       try {
         const bytes = fs.readFileSync(path.join(this.resourcesDir, 'preset-icons', `${preset.id}.png`));
@@ -69,6 +71,8 @@ export class RunnerService extends EventEmitter {
         platform: process.platform,
         systemLanguage: this.systemLanguage,
         minecraftAccount: this.minecraftAccount || null,
+        minecraftMode: this.minecraftMode,
+        minecraftLocalAccount: this.minecraftLocalAccount || null,
       },
     };
   }
