@@ -2,10 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const MICROSOFT_CLIENT_ID = '00000000402b5328';
+// The public device-code client shown by Microsoft is determined by the Azure
+// app registration (client id), not by text in the UI. The legacy id below is
+// only a compatibility fallback so existing installs keep signing in. Set
+// SYTRONIC_MICROSOFT_CLIENT_ID (and optionally SYTRONIC_MICROSOFT_TENANT) to
+// the Sytronic Runner app registration to use our own application identity.
+const configuredMicrosoftClientId = String(process.env.SYTRONIC_MICROSOFT_CLIENT_ID || '').trim();
+const configuredMicrosoftTenant = String(process.env.SYTRONIC_MICROSOFT_TENANT || 'consumers').trim() || 'consumers';
+export const MICROSOFT_CLIENT_ID = configuredMicrosoftClientId || '00000000402b5328';
 export const MICROSOFT_SCOPE = 'XboxLive.signin offline_access';
-const DEVICE_CODE_URL = 'https://login.live.com/oauth20_connect.srf';
-const TOKEN_URL = 'https://login.live.com/oauth20_token.srf';
+const MICROSOFT_IDENTITY_BASE = `https://login.microsoftonline.com/${encodeURIComponent(configuredMicrosoftTenant)}/oauth2/v2.0`;
+const DEVICE_CODE_URL = configuredMicrosoftClientId
+  ? `${MICROSOFT_IDENTITY_BASE}/devicecode`
+  : 'https://login.live.com/oauth20_connect.srf';
+const TOKEN_URL = configuredMicrosoftClientId
+  ? `${MICROSOFT_IDENTITY_BASE}/token`
+  : 'https://login.live.com/oauth20_token.srf';
 const XBOX_LIVE_URL = 'https://user.auth.xboxlive.com/user/authenticate';
 const XSTS_URL = 'https://xsts.auth.xboxlive.com/xsts/authorize';
 const MINECRAFT_LOGIN_URL = 'https://api.minecraftservices.com/authentication/login_with_xbox';
@@ -631,7 +643,7 @@ export class MinecraftAuthManager {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'User-Agent': 'Sytronic-Runner/0.6.12',
+          'User-Agent': 'Sytronic-Runner/0.6.13',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: body === null ? undefined : JSON.stringify(body),

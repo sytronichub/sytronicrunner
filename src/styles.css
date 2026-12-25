@@ -3565,3 +3565,9 @@ code {
 .crash-banner-copy strong { font-size: 13px; }
 .crash-banner-copy span { font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }
 .crash-banner-file { font-family: var(--mono); font-size: 11px !important; color: var(--muted) !important; }
+
+.minecraft-modbase-installer { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); }
+.minecraft-modbase-row { display: flex; align-items: center; gap: 8px; }
+.minecraft-modbase-row .text-input { flex: 1; min-width: 0; }
+
+.minecraft-user-code-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

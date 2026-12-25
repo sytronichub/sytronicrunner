@@ -235,6 +235,9 @@ export interface MinecraftDownloadProgress {
   current: number;
   total: number;
   label?: string;
+  bytesReceived?: number;
+  bytesTotal?: number;
+  bytesPerSecond?: number;
 }
 
 export type MinecraftLoginPoll =
@@ -291,6 +294,8 @@ export interface SytronicBridge {
   openDataFolder(): Promise<boolean>;
   checkForUpdates(): Promise<UpdateCheckResult>;
   openUpdateRelease(url: string): Promise<boolean>;
+  copyText(text: string): Promise<boolean>;
+  openFeedback(): Promise<boolean>;
   installUpdate(version: string): Promise<UpdateInstallResult>;
   pauseUpdate(): Promise<{ paused: boolean }>;
   resumeUpdate(): Promise<{ paused: boolean }>;
@@ -335,6 +340,7 @@ export interface SytronicBridge {
   pauseMinecraftDownload(): Promise<boolean>;
   downloadMatchingJava(input: { gameDir: string; versionId: string }): Promise<{ major: number; javaPath: string }>;
   repairMinecraftVersion(input: { gameDir: string; versionId: string; source?: 'official' | 'bmclapi' }): Promise<{ repairedBaseVersion: string; selectedVersionId: string }>;
+  installMinecraftModBase(input: { gameDir: string; gameVersion: string; loader: Exclude<MinecraftLoaderType, 'vanilla'>; javaPath?: string }): Promise<{ loader: string; versionId: string; loaderVersion: string; baseVersion: string }>;
   deleteMinecraftVersion(gameDir: string, versionId: string): Promise<{ deleted: string }>;
   setMinecraftAccountMode(mode: 'online' | 'offline'): Promise<{ mode: 'online' | 'offline'; account: MinecraftAccount | null }>;
   pickMinecraftSkin(): Promise<string | null>;

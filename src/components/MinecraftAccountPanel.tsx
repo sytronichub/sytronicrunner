@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, ExternalLink, FolderOpen, LogIn, LogOut, Save, X } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Copy, ExternalLink, FolderOpen, LogIn, LogOut, Save, X } from 'lucide-react';
 import { useApp } from '../app-context';
 import type { GameProfile, MinecraftAccountsView, MinecraftLoginPrompt } from '../types';
 import { Spinner } from './ui';
@@ -11,6 +11,7 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
   const mode = app.data.runtime.minecraftMode;
   const local = app.data.runtime.minecraftLocalAccount;
   const [prompt, setPrompt] = useState<MinecraftLoginPrompt | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
   const [savingOffline, setSavingOffline] = useState(false);
@@ -96,8 +97,23 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
     }
   };
 
+  useEffect(() => {
+    setCodeCopied(false);
+  }, [prompt?.userCode]);
+
+  const copyLoginCode = async (code: string) => {
+    try {
+      await window.sytronic.copyText(code);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 2000);
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    }
+  };
+
   const signOut = async () => {
     if (busy) return;
+    if (!window.confirm(t('minecraft.signOutConfirm'))) return;
     setBusy(true);
     setError(null);
     try {
@@ -169,20 +185,31 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
     }
   };
 
-  const removeActiveAccount = async () => {
+  const removeActiveAccount = () => {
     const key = accountsView?.activeKey || '';
-    if (!key.startsWith('offline:') && !key.startsWith('authlib:')) return;
-    setSwitchingAccount(true);
-    setError(null);
-    try {
-      await window.sytronic.removeMinecraftAccount(key);
-      await app.refresh();
-      await loadAccounts();
-    } catch (caught) {
-      setError(app.cleanError(caught));
-    } finally {
-      setSwitchingAccount(false);
-    }
+    if (!key.startsWith('offline:') && !key.startsWith('authlib:') && !key.startsWith('microsoft:')) return;
+    const name = accountsView?.accounts.find((item) => item.key === key)?.name || key;
+    app.setModal({
+      type: 'confirm',
+      title: t('minecraft.removeAccountConfirmTitle', { name }),
+      body: t('minecraft.removeAccountConfirmBody'),
+      confirmLabel: t('minecraft.removeAccount'),
+      tone: 'danger',
+      onConfirm: async () => {
+        setSwitchingAccount(true);
+        setError(null);
+        try {
+          await window.sytronic.removeMinecraftAccount(key);
+          await app.refresh();
+          await loadAccounts();
+        } catch (caught) {
+          setError(app.cleanError(caught));
+          throw caught;
+        } finally {
+          setSwitchingAccount(false);
+        }
+      },
+    });
   };
 
   const newOfflineAccount = async () => {
@@ -311,7 +338,7 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
               type="button"
               className="btn btn-secondary btn-compact"
               disabled={switchingAccount || busy}
-              onClick={() => void removeActiveAccount()}
+              onClick={removeActiveAccount}
             >
               {t('minecraft.removeAccount')}
             </button>
@@ -466,7 +493,18 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
           <div className="minecraft-login-copy">
             <strong>{t('minecraft.loginTitle')}</strong>
             <p>{t('minecraft.loginBody')}</p>
-            <code className="minecraft-user-code">{prompt.userCode}</code>
+            <div className="minecraft-user-code-row">
+              <code className="minecraft-user-code">{prompt.userCode}</code>
+              <button
+                id="mc-copy-login-code"
+                type="button"
+                className="btn btn-secondary btn-compact"
+                onClick={() => void copyLoginCode(prompt.userCode)}
+              >
+                {codeCopied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                <span>{t(codeCopied ? 'minecraft.codeCopied' : 'minecraft.copyCode')}</span>
+              </button>
+            </div>
           </div>
           <div className="minecraft-login-actions">
             <button type="button" className="btn btn-secondary btn-compact" onClick={() => void window.sytronic.openMinecraftLogin()}>

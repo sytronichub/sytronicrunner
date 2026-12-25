@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, FolderOpen, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useApp } from '../app-context';
 import { PageHead } from '../components/PageHead';
@@ -12,8 +12,8 @@ type UpdateState =
   | { status: 'checking' }
   | { status: 'current'; result: UpdateCheckResult }
   | { status: 'available'; result: UpdateCheckResult }
-  | { status: 'downloading'; result: UpdateCheckResult; received: number; total: number | null }
-  | { status: 'paused'; result: UpdateCheckResult; received: number; total: number | null }
+  | { status: 'downloading'; result: UpdateCheckResult; received: number; total: number | null; speed?: number }
+  | { status: 'paused'; result: UpdateCheckResult; received: number; total: number | null; speed?: number }
   | { status: 'installing'; result: UpdateCheckResult }
   | { status: 'error'; message: string };
 
@@ -25,6 +25,7 @@ export function SettingsPage() {
   const [savingLaunchWindow, setSavingLaunchWindow] = useState(false);
   const [savingLanguage, setSavingLanguage] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' });
+  const updateSpeedRef = useRef({ received: 0, time: Date.now(), speed: 0 });
   const autoConfigure = data.workspace.settings.autoConfigureD3dx;
   const closeBehavior = data.workspace.settings.closeBehavior;
   const gameLaunchBehavior = data.workspace.settings.gameLaunchBehavior;
@@ -39,6 +40,15 @@ export function SettingsPage() {
 
   useEffect(() => {
     return window.sytronic.onUpdateProgress((progress) => {
+      if (progress.phase === 'downloading') {
+        const now = Date.now();
+        const received = Number(progress.received) || 0;
+        const previous = updateSpeedRef.current;
+        const elapsed = Math.max(0.05, (now - previous.time) / 1000);
+        const instant = Math.max(0, (received - previous.received) / elapsed);
+        const speed = previous.speed > 0 ? Math.round(previous.speed * 0.7 + instant * 0.3) : Math.round(instant);
+        updateSpeedRef.current = { received, time: now, speed };
+      }
       setUpdateState((current) => {
         if (progress.phase === 'installing') {
           if (current.status === 'downloading' || current.status === 'installing') {
@@ -52,6 +62,7 @@ export function SettingsPage() {
             result: current.result,
             received: Number(progress.received) || 0,
             total: progress.total ?? current.result.assetSize ?? null,
+            speed: updateSpeedRef.current.speed,
           };
         }
         return current;
@@ -119,6 +130,7 @@ export function SettingsPage() {
   const installUpdate = async (result: UpdateCheckResult) => {
     if (updateBusy) return;
     setUpdateState({ status: 'downloading', result, received: 0, total: result.assetSize ?? null });
+    updateSpeedRef.current = { received: 0, time: Date.now(), speed: 0 };
     try {
       const outcome = await window.sytronic.installUpdate(result.latestVersion);
       if (outcome.cancelled) {
@@ -190,6 +202,9 @@ export function SettingsPage() {
     (updateState.status === 'downloading' || updateState.status === 'paused') && updateState.total
       ? Math.min(100, Math.max(0, Math.round((updateState.received / updateState.total) * 100)))
       : null;
+  const updateSpeedLabel = updateState.status === 'downloading' && updateState.speed
+    ? `${formatBytes(updateState.speed, app.locale)}/s`
+    : '';
 
   return (
     <div className="page page--settings">
@@ -412,6 +427,7 @@ export function SettingsPage() {
                       ? `${formatBytes(updateState.received, app.locale)} / ${formatBytes(updateState.total, app.locale)}`
                       : formatBytes(updateState.received, app.locale)}
                     {downloadPercent !== null ? ` · ${downloadPercent}%` : ''}
+                    {updateSpeedLabel ? ` · ${updateSpeedLabel}` : ''}
                   </span>
                 </div>
                 <div className="update-actions">

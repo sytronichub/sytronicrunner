@@ -69,7 +69,7 @@ function sha1Of(bytes) {
   return crypto.createHash('sha1').update(bytes).digest('hex');
 }
 
-async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2, signal = null } = {}) {
+async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2, signal = null, onBytes = null } = {}) {
   if (!isAllowedMinecraftUrl(rawUrl)) throw new Error('Minecraft download URL is not allowed.');
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -78,11 +78,25 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2,
         ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs);
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.12', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.13', Accept: '*/*' },
         redirect: 'follow',
         signal: requestSignal,
       });
       if (!response.ok) throw new Error(`Minecraft download failed (${response.status}): ${rawUrl}`);
+      if (typeof onBytes === 'function' && response.body?.getReader) {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let length = Number(response.headers?.get?.('content-length')) || 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = Buffer.from(value);
+          chunks.push(chunk);
+          onBytes(chunk.length, length);
+          length = length || 0;
+        }
+        return Buffer.concat(chunks);
+      }
       return Buffer.from(await response.arrayBuffer());
     } catch (error) {
       lastError = error;
@@ -100,7 +114,7 @@ async function fetchJson(fetchImpl, url, { signal = null, timeoutMs = 60_000, re
   return JSON.parse(bytes.toString('utf8'));
 }
 
-async function writeFileVerified({ fetchImpl, url, dest, sha1 = '', size = null, label = '', signal = null, source = 'official' }) {
+async function writeFileVerified({ fetchImpl, url, dest, sha1 = '', size = null, label = '', signal = null, source = 'official', onBytes = null }) {
   if (dest && fs.existsSync(dest)) {
     try {
       const stat = fs.statSync(dest);
@@ -112,7 +126,7 @@ async function writeFileVerified({ fetchImpl, url, dest, sha1 = '', size = null,
     }
   }
   if (!url) throw new Error(`Minecraft download is missing a URL for ${label || path.basename(dest || 'file')}.`);
-  const bytes = await fetchBytes(fetchImpl, mapMinecraftDownloadUrl(url, source), { timeoutMs: 180_000, signal });
+  const bytes = await fetchBytes(fetchImpl, mapMinecraftDownloadUrl(url, source), { timeoutMs: 180_000, signal, onBytes });
   if (sha1 && sha1Of(bytes) !== sha1) throw new Error(`Minecraft download checksum mismatch: ${label || path.basename(dest)}`);
   if (size !== null && bytes.length !== size) throw new Error(`Minecraft download size mismatch: ${label || path.basename(dest)}`);
   if (dest) {
@@ -196,7 +210,40 @@ export async function downloadMinecraftVersion({
   if (!gameDir || !path.isAbsolute(String(gameDir))) throw new Error('Choose a Minecraft download folder first.');
   fs.mkdirSync(root, { recursive: true });
 
-  const report = (phase, current, total, label = '') => onProgress?.({ phase, current, total, label });
+  const byteState = { received: 0, total: 0, startedAt: Date.now() };
+  let lastProgress = { phase: 'manifest', current: 0, total: 1, label: '' };
+  let lastByteEmit = 0;
+  const emitProgress = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastByteEmit < 150) return;
+    lastByteEmit = now;
+    const elapsed = Math.max(0.1, (now - byteState.startedAt) / 1000);
+    onProgress?.({
+      ...lastProgress,
+      bytesReceived: Math.round(byteState.received),
+      bytesTotal: Math.round(byteState.total),
+      bytesPerSecond: byteState.received > 0 ? Math.round(byteState.received / elapsed) : 0,
+    });
+  };
+  const report = (phase, current, total, label = '') => {
+    lastProgress = { phase, current, total, label };
+    emitProgress(true);
+  };
+  const written = async (options) => {
+    if (Number.isFinite(options.size) && options.size > 0) byteState.total += options.size;
+    const result = await writeFileVerified({
+      ...options,
+      onBytes: (delta) => {
+        byteState.received += delta;
+        emitProgress();
+      },
+    });
+    if (result.skipped && Number.isFinite(options.size) && options.size > 0) {
+      byteState.received += options.size;
+      emitProgress();
+    }
+    return result;
+  };
   report('manifest', 0, 1);
   const manifest = await fetchMinecraftManifest({ fetchImpl, source });
   const entry = manifest.versions.find((version) => version.id === versionId);
@@ -210,7 +257,7 @@ export async function downloadMinecraftVersion({
   report('client', 0, 1);
   const client = version.downloads?.client;
   if (!client?.url) throw new Error('This Minecraft version has no client download.');
-  await writeFileVerified({
+  await written({
     fetchImpl,
     url: client.url,
     dest: path.join(versionDir, `${versionId}.jar`),
@@ -258,7 +305,7 @@ export async function downloadMinecraftVersion({
   let completedLibraries = 0;
   report('libraries', 0, libraryFiles.length);
   await runPool(libraryFiles, concurrency, async (file) => {
-    await writeFileVerified({ fetchImpl, ...file, label: path.basename(file.dest), source, signal });
+    await written({ fetchImpl, ...file, label: path.basename(file.dest), source, signal });
     completedLibraries += 1;
     report('libraries', completedLibraries, libraryFiles.length);
   });
@@ -296,7 +343,7 @@ export async function downloadMinecraftVersion({
   report('assets', 0, uniqueAssets.length);
   await runPool(uniqueAssets, concurrency, async (asset) => {
     const prefix = asset.hash.slice(0, 2);
-    await writeFileVerified({
+    await written({
       fetchImpl,
       url: `${ASSET_OBJECT_BASE}${prefix}/${asset.hash}`,
       dest: path.join(root, 'assets', 'objects', prefix, asset.hash),
@@ -328,7 +375,7 @@ export async function downloadMinecraftVersion({
 
   const loggingFile = version.logging?.client?.file;
   if (loggingFile?.url && loggingFile?.id) {
-    await writeFileVerified({
+    await written({
       fetchImpl,
       url: loggingFile.url,
       dest: path.join(root, 'assets', 'log_configs', String(loggingFile.id)),
@@ -356,7 +403,28 @@ export async function downloadJavaRuntime({ major, dataDir, fetchImpl = globalTh
     if (fs.existsSync(existing)) return { major: required, javaPath: existing, cached: true };
   }
   fs.mkdirSync(runtimesDir, { recursive: true });
-  onProgress?.({ phase: 'java-download', current: 0, total: 1, label: `Java ${required}` });
+  const dlState = { received: 0, total: 0, startedAt: Date.now(), lastSent: 0 };
+  const reportDl = (force = false, done = false) => {
+    const now = Date.now();
+    if (!force && now - dlState.lastSent < 150) return;
+    dlState.lastSent = now;
+    const elapsed = Math.max(0.1, (now - dlState.startedAt) / 1000);
+    onProgress?.({
+      phase: 'java-download',
+      current: done ? 1 : 0,
+      total: 1,
+      label: `Java ${required}`,
+      bytesReceived: Math.round(dlState.received),
+      bytesTotal: Math.round(dlState.total),
+      bytesPerSecond: dlState.received > 0 ? Math.round(dlState.received / elapsed) : 0,
+    });
+  };
+  const onDlBytes = (delta, length) => {
+    if (Number.isFinite(length) && length > 0) dlState.total = length;
+    dlState.received += delta;
+    reportDl();
+  };
+  reportDl(true);
   const apiUrl = `https://api.adoptium.net/v3/assets/latest/${required}/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse`;
   let bytes = null;
   let runtimeSource = 'Eclipse Temurin';
@@ -366,7 +434,7 @@ export async function downloadJavaRuntime({ major, dataDir, fetchImpl = globalTh
       ? assets.map((entry) => entry?.binary?.package).find((entry) => entry?.link)
       : null;
     if (!pkg) throw new Error(`No Adoptium Java runtime is available for Java ${required}.`);
-    bytes = await fetchBytes(fetchImpl, pkg.link, { timeoutMs: 120_000, retries: 0 });
+    bytes = await fetchBytes(fetchImpl, pkg.link, { timeoutMs: 120_000, retries: 0, onBytes: onDlBytes });
     const checksum = String(pkg.checksum || '').toLowerCase();
     if (/^[0-9a-f]{64}$/.test(checksum)) {
       const actual = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -377,14 +445,18 @@ export async function downloadJavaRuntime({ major, dataDir, fetchImpl = globalTh
     // back to Microsoft's official OpenJDK CDN, which serves the same JRE
     // binaries needed by the Minecraft launcher.
     try {
+      dlState.received = 0;
+      dlState.total = 0;
+      dlState.startedAt = Date.now();
       const fallbackUrl = `https://aka.ms/download-jdk/microsoft-jdk-${required}-windows-x64.zip`;
-      bytes = await fetchBytes(fetchImpl, fallbackUrl, { timeoutMs: 300_000, retries: 1 });
+      bytes = await fetchBytes(fetchImpl, fallbackUrl, { timeoutMs: 300_000, retries: 1, onBytes: onDlBytes });
       runtimeSource = 'Microsoft OpenJDK fallback';
     } catch (fallbackError) {
       throw new Error(`Could not download Java ${required}: ${primaryError.message || primaryError}. Fallback: ${fallbackError.message || fallbackError}`);
     }
   }
   if (!bytes) throw new Error(`Could not download Java ${required}.`);
+  reportDl(true, true);
   onProgress?.({ phase: 'java-download', current: 1, total: 1, label: `Java ${required} · ${runtimeSource}` });
   onProgress?.({ phase: 'java-extract', current: 0, total: 1, label: `Java ${required}` });
   const partial = `${target}.partial`;
@@ -933,19 +1005,66 @@ export async function installMinecraftLoader({
   if (!gameDir || !path.isAbsolute(String(gameDir))) throw new Error('Choose a Minecraft folder first.');
   const baseJson = path.join(root, 'versions', String(gameVersion), `${gameVersion}.json`);
   if (!fs.existsSync(baseJson)) throw new Error(`Install Minecraft ${gameVersion} before installing ${loader}.`);
+  const tracker = { received: 0, total: 0, startedAt: Date.now(), lastByteEmit: 0 };
+  const seenUrls = new Set();
+  let lastLoaderProgress = { phase: 'loader-download', current: 0, total: 0, label: loader };
+  const emitLoaderBytes = (force = false) => {
+    const now = Date.now();
+    if (!force && now - tracker.lastByteEmit < 180) return;
+    tracker.lastByteEmit = now;
+    const elapsed = Math.max(0.1, (now - tracker.startedAt) / 1000);
+    onProgress?.({
+      ...lastLoaderProgress,
+      bytesReceived: Math.round(tracker.received),
+      bytesTotal: Math.round(tracker.total),
+      bytesPerSecond: tracker.received > 0 ? Math.round(tracker.received / elapsed) : 0,
+    });
+  };
+  const trackingOnProgress = (progress) => {
+    lastLoaderProgress = progress;
+    emitLoaderBytes(true);
+  };
+  const trackingFetchImpl = async (url, options = {}) => {
+    const response = await fetchImpl(url, options);
+    if (!response?.ok || !response.body?.getReader) return response;
+    const key = String(url);
+    const length = Number(response.headers?.get?.('content-length')) || 0;
+    if (length > 0 && !seenUrls.has(key)) {
+      seenUrls.add(key);
+      tracker.total += length;
+    }
+    const reader = response.body.getReader();
+    const stream = new ReadableStream({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            controller.close();
+            return;
+          }
+          tracker.received += value.length;
+          emitLoaderBytes();
+          controller.enqueue(value);
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+    });
+    return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+  };
   if (loader === 'fabric' || loader === 'quilt') {
-    return installFabricOrQuilt({ loader, gameVersion, gameDir: root, fetchImpl, onProgress });
+    return installFabricOrQuilt({ loader, gameVersion, gameDir: root, fetchImpl: trackingFetchImpl, onProgress: trackingOnProgress });
   }
   if (loader === 'liteloader') {
-    return installLiteLoader({ gameVersion, gameDir: root, fetchImpl, onProgress });
+    return installLiteLoader({ gameVersion, gameDir: root, fetchImpl: trackingFetchImpl, onProgress: trackingOnProgress });
   }
   if (loader === 'optifine') {
-    return installOptiFine({ gameVersion, gameDir: root, fetchImpl, javaPath, dataDir, onProgress });
+    return installOptiFine({ gameVersion, gameDir: root, fetchImpl: trackingFetchImpl, javaPath, dataDir, onProgress: trackingOnProgress });
   }
   if (loader === 'forge-optifine') {
-    return installForgeWithOptiFine({ gameVersion, gameDir: root, fetchImpl, javaPath, dataDir, onProgress });
+    return installForgeWithOptiFine({ gameVersion, gameDir: root, fetchImpl: trackingFetchImpl, javaPath, dataDir, onProgress: trackingOnProgress });
   }
-  return installForgeLike({ loader, gameVersion, gameDir: root, fetchImpl, javaPath, onProgress });
+  return installForgeLike({ loader, gameVersion, gameDir: root, fetchImpl: trackingFetchImpl, javaPath, onProgress: trackingOnProgress });
 }
 
 export const minecraftDownloadInternals = { isAllowedMinecraftUrl, sha1Of, compareNumericVersions };

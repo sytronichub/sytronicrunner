@@ -82,7 +82,7 @@ try {
   page.on('pageerror', (error) => console.log('[pageerror]', error.message));
   await page.setViewportSize({ width: 1380, height: 900 });
   await page.waitForSelector('.app-shell', { timeout: 20_000 });
-  await page.locator('.sidebar-footer .nav-item').click();
+  await page.locator('.sidebar-footer .nav-item:not(.feedback-link)').click();
   await page.waitForSelector('.page--settings');
   assert.equal(await page.locator('.updates-panel').count(), 1);
   assert.match(await page.locator('.updates-current').innerText(), new RegExp(currentVersion.replace(/\./g, '\\.')));

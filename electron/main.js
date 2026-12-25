@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
@@ -674,6 +674,44 @@ function registerIpc() {
     }
   });
 
+  handle('minecraft:install-loader', async (input = {}) => {
+    const gameDir = String(input.gameDir || '');
+    const gameVersion = String(input.gameVersion || '');
+    const loader = String(input.loader || '');
+    if (!gameDir || !path.isAbsolute(gameDir)) throw new Error('Choose a Minecraft game folder first.');
+    if (!gameVersion) throw new Error('Choose an installed vanilla Minecraft version first.');
+    if (!MINECRAFT_LOADERS.includes(loader) || loader === 'vanilla') throw new Error('Choose Fabric, Quilt, Forge, NeoForge, OptiFine, LiteLoader, or Forge + OptiFine.');
+    if (minecraftDownloadAbort) throw new Error('A Minecraft download is already in progress.');
+    const baseJson = path.join(path.resolve(gameDir), 'versions', gameVersion, `${gameVersion}.json`);
+    if (!fs.existsSync(baseJson)) throw new Error(`Vanilla Minecraft ${gameVersion} is not installed in that folder.`);
+    const controller = new AbortController();
+    minecraftDownloadAbort = controller;
+    minecraftDownloadAbortReason = null;
+    let lastSent = 0;
+    const sendProgress = (progress) => {
+      const now = Date.now();
+      if (now - lastSent > 150 || progress.phase === 'installer' && progress.current === 0) {
+        lastSent = now;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('sytronic:minecraft-download-progress', progress);
+        }
+      }
+    };
+    try {
+      return await installMinecraftLoader({
+        loader,
+        gameVersion,
+        gameDir: path.resolve(gameDir),
+        javaPath: String(input.javaPath || ''),
+        onProgress: sendProgress,
+        dataDir,
+      });
+    } finally {
+      if (minecraftDownloadAbort === controller) minecraftDownloadAbort = null;
+      if (minecraftDownloadAbort === null) minecraftDownloadAbortReason = null;
+    }
+  });
+
   handle('minecraft:delete-version', (gameDir, versionId) => {
     const root = path.resolve(String(gameDir || ''));
     const id = String(versionId || '');
@@ -944,6 +982,16 @@ function registerIpc() {
   handle('app:open-data-folder', async () => {
     const error = await shell.openPath(store.dataDir);
     if (error) throw new Error(error);
+    return true;
+  });
+
+  handle('clipboard:write', (text) => {
+    clipboard.writeText(String(text || ''));
+    return true;
+  });
+
+  handle('app:open-feedback', async () => {
+    await shell.openExternal('https://github.com/sytronichub/sytronicrunner/issues');
     return true;
   });
 

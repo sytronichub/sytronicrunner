@@ -114,7 +114,7 @@ try {
   await nav('Activity').click();
   await page.waitForSelector('.page--activity');
   await screenshot('ui-activity.png');
-  await page.locator('.sidebar-footer .nav-item').click();
+  await page.locator('.sidebar-footer .nav-item:not(.feedback-link)').click();
   await page.waitForSelector('.page--settings');
   const settingsText = await page.locator('.page--settings').innerText();
   const updatesText = await page.locator('.updates-panel').innerText();

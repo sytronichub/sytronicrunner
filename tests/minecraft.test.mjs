@@ -565,6 +565,10 @@ test('online downloader fetches manifest, client, libraries, natives, asset inde
   assert.ok(progress.some((entry) => entry.phase === 'libraries' && entry.total === 3));
   assert.ok(progress.some((entry) => entry.phase === 'assets' && entry.current === 2 && entry.total === 2));
   assert.ok(progress.some((entry) => entry.phase === 'done'));
+  assert.ok(progress.some((entry) => entry.bytesTotal > 0 && entry.bytesReceived > 0), 'download progress reports byte sizes');
+  const doneProgress = progress.find((entry) => entry.phase === 'done' && entry.bytesTotal > 0);
+  assert.equal(doneProgress.bytesReceived, doneProgress.bytesTotal, 'byte progress reaches the declared total after verification');
+  assert.equal(typeof doneProgress.bytesPerSecond, 'number');
   assert.equal(listMinecraftVersions(gameDir).some((entry) => entry.id === '1.20.1' && entry.loader === 'vanilla'), true);
   assert.ok(requestedUrls.some((url) => url.startsWith('https://resources.download.minecraft.net/')));
 });
@@ -1373,7 +1377,7 @@ test('a mismatched MOD version is replaced by a Modrinth version satisfying the 
 test('profile icon precedence is custom, then bundled game icon, then executable icon', (t) => {
   const dataDir = path.join(tempDir(t), 'data');
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.13' });
   const iconsDir = path.join(dataDir, 'icons');
   fs.mkdirSync(iconsDir, { recursive: true });
   const exePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x65, 0x78, 0x65]);
@@ -1443,7 +1447,7 @@ test('Modrinth online search and installation filter by loader and Minecraft ver
     throw new Error('unexpected Modrinth download URL ' + url);
   };
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.13' });
   const profile = service.addProfile({ name: 'Online Mod Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchImpl;
@@ -1494,7 +1498,7 @@ test('HMCL .zip modpacks import their mods when the Minecraft version and loader
   fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
   fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.13' });
   const profile = service.addProfile({ name: 'HMCL Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
   const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'hmcl-demo', name: 'HMCL Demo Mod', version: '1.0.0' })) }));
   const packPath = path.join(dataDir, 'hmcl-pack.zip');
@@ -1536,7 +1540,7 @@ test('latest Minecraft crash report is detected for a profile and filtered by ti
   fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
   fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.13' });
   const profile = service.addProfile({ name: 'Crash Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: '1.20.1' });
   assert.equal(service.latestMinecraftCrashReport(profile.id), null);
   const crashDir = path.join(service.profile(profile.id).minecraftGameDir || gameDir, 'crash-reports');
@@ -1560,7 +1564,7 @@ test('CurseForge and MCBBS modpack exports contain valid manifests and can be im
   fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
   fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.13' });
   const profile = service.addProfile({ name: 'Export Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
   const jarPath = path.join(dataDir, 'export-demo.jar');
   fs.writeFileSync(jarPath, zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'export-demo', name: 'Export Demo', version: '1.0.0' })) }));
@@ -1599,7 +1603,7 @@ test('CurseForge modpack manifests resolve required files through the MCIM mirro
   fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
   fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.13' });
   const profile = service.addProfile({ name: 'CurseForge Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
   const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'cf-demo', name: 'CF Demo Mod', version: '3.0.0' })) }));
   const sha1 = createHash('sha1').update(jar).digest('hex');

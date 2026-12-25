@@ -1,4 +1,4 @@
-const USER_AGENT = 'Sytronic-Runner/0.6.12';
+const USER_AGENT = 'Sytronic-Runner/0.6.13';
 const MOD_LOADERS = ['fabric', 'quilt', 'forge', 'neoforge'];
 const PROJECT_TYPES = ['mod', 'resourcepack', 'shader', 'modpack'];
 

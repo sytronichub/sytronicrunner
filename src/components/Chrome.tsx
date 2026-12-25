@@ -7,6 +7,7 @@ import {
   Gamepad2,
   Info,
   Library,
+  MessageSquare,
   Plus,
   Settings,
   User,
@@ -51,6 +52,13 @@ export function Sidebar() {
   const navItems: NavItem[] = app.activeProfile?.presetId === 'minecraft'
     ? [...PRIMARY_NAV, { id: 'minecraftProfile', labelKey: 'nav.minecraftProfile', icon: User }]
     : PRIMARY_NAV;
+  const openFeedback = async () => {
+    try {
+      await window.sytronic.openFeedback();
+    } catch (caught) {
+      app.toast(t('toast.openFeedbackFailed'), app.cleanError(caught), 'error');
+    }
+  };
 
   return (
     <aside className="sidebar" aria-label={t('topbar.workspace')}>
@@ -98,6 +106,7 @@ export function Sidebar() {
                   aria-current={isActive ? 'true' : undefined}
                   onClick={() => {
                     if (!isActive) void app.setActiveProfile(profile.id);
+                    setPage('overview');
                   }}
                 >
                   <ProfileIcon profile={profile} size="xs" />
@@ -121,6 +130,14 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar-footer">
+        <button
+          type="button"
+          className="nav-item nav-item--footer feedback-link"
+          onClick={() => void openFeedback()}
+        >
+          <MessageSquare size={16} strokeWidth={1.8} />
+          <span>{t('nav.feedback')}</span>
+        </button>
         <div className="sidebar-footer-row">
           <button
             type="button"

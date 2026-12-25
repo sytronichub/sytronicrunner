@@ -11,7 +11,7 @@ import type {
   MinecraftVersionInfo,
   Preset,
 } from '../types';
-import { basename, dirname, joinPath } from '../lib/format';
+import { basename, dirname, formatBytes, joinPath } from '../lib/format';
 import { ArtTile, Modal, Spinner } from './ui';
 
 interface GameFormState {
@@ -125,6 +125,8 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [downloading, setDownloading] = useState(false);
   const [downloadingJava, setDownloadingJava] = useState(false);
   const [repairingVersion, setRepairingVersion] = useState(false);
+  const [installingModBase, setInstallingModBase] = useState(false);
+  const [modBaseLoader, setModBaseLoader] = useState<Exclude<MinecraftLoaderType, 'vanilla'>>('fabric');
   const [downloadProgress, setDownloadProgress] = useState<MinecraftDownloadProgress | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadPaused, setDownloadPaused] = useState(false);
@@ -290,6 +292,30 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       await scanMinecraft(form.minecraftDir);
     } catch (caught) {
       app.toast(t('minecraft.deleteVersionFailed'), app.cleanError(caught), 'error');
+    }
+  };
+
+  const installMinecraftModBase = async () => {
+    if (installingModBase || downloading || repairingVersion || !form.minecraftDir.trim() || !form.minecraftVersion) return;
+    const selected = minecraftVersions.find((version) => version.id === form.minecraftVersion);
+    const baseVersion = selected?.loader === 'vanilla' ? selected.id : selected?.inheritsFrom || form.minecraftVersion;
+    setInstallingModBase(true);
+    setDownloadProgress(null);
+    try {
+      const result = await window.sytronic.installMinecraftModBase({
+        gameDir: form.minecraftDir,
+        gameVersion: baseVersion,
+        loader: modBaseLoader,
+        javaPath: form.javaPath,
+      });
+      await scanMinecraft(form.minecraftDir);
+      setForm((current) => ({ ...current, minecraftVersion: result.versionId }));
+      app.toast(t('minecraft.modBaseInstalled'), t('minecraft.modBaseInstalledDetail', { version: result.versionId }), 'success');
+    } catch (caught) {
+      app.toast(t('minecraft.modBaseInstallFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setInstallingModBase(false);
+      setDownloadProgress(null);
     }
   };
 
@@ -461,6 +487,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   };
 
   const resetCustomIcon = () => {
+    if (!window.confirm(t('game.iconResetConfirm'))) return;
     setCustomIcon(null);
     setIconTouched(true);
     if (error) setError(null);
@@ -557,9 +584,19 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     const query = manifestSearch.trim().toLowerCase();
     return !query || version.id.toLowerCase().includes(query) || version.type.toLowerCase().includes(query);
   });
-  const downloadPercent = downloadProgress && downloadProgress.total > 0
-    ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
+  const downloadPercent = downloadProgress
+    ? downloadProgress.bytesTotal && downloadProgress.bytesTotal > 0
+      ? Math.min(100, Math.round(((downloadProgress.bytesReceived || 0) / downloadProgress.bytesTotal) * 100))
+      : downloadProgress.total > 0
+        ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
+        : 0
     : 0;
+  const downloadBytesLabel = downloadProgress?.bytesTotal
+    ? `${formatBytes(downloadProgress.bytesReceived || 0, app.locale)} / ${formatBytes(downloadProgress.bytesTotal, app.locale)}`
+    : '';
+  const downloadSpeedLabel = downloadProgress?.bytesPerSecond
+    ? `${formatBytes(downloadProgress.bytesPerSecond, app.locale)}/s`
+    : '';
   const downloadPhaseLabel = downloadProgress
       ? {
         manifest: t('minecraft.downloadPhaseManifest'),
@@ -871,7 +908,45 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                         {t('minecraft.deleteVersion')}
                       </button>
                       {repairingVersion && downloadProgress ? (
-                        <span className="field-help minecraft-repair-progress">{downloadPhaseLabel} {downloadPercent}%</span>
+                        <span className="field-help minecraft-repair-progress">{downloadPhaseLabel} {downloadPercent}%{downloadBytesLabel ? ` · ${downloadBytesLabel}` : ''}{downloadSpeedLabel ? ` · ${downloadSpeedLabel}` : ''}</span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {form.minecraftVersion ? (
+                    <div className="minecraft-modbase-installer">
+                      <div className="field-label-row">
+                        <span className="field-label">{t('minecraft.modBaseDownloaderTitle')}</span>
+                      </div>
+                      <div className="minecraft-modbase-row">
+                        <select
+                          id="mc-modbase-loader"
+                          className="text-input"
+                          value={modBaseLoader}
+                          onChange={(event) => setModBaseLoader(event.target.value as Exclude<MinecraftLoaderType, 'vanilla'>)}
+                          disabled={installingModBase || downloading || repairingVersion}
+                        >
+                          <option value="fabric">{t('minecraft.loaderFabric')}</option>
+                          <option value="quilt">{t('minecraft.loaderQuilt')}</option>
+                          <option value="forge">{t('minecraft.loaderForge')}</option>
+                          <option value="forge-optifine">{t('minecraft.loaderForgeOptiFine')}</option>
+                          <option value="neoforge">{t('minecraft.loaderNeoForge')}</option>
+                          <option value="optifine">{t('minecraft.loaderOptiFine')}</option>
+                          <option value="liteloader">{t('minecraft.loaderLiteLoader')}</option>
+                        </select>
+                        <button
+                          id="mc-install-modbase"
+                          type="button"
+                          className="btn btn-secondary btn-compact"
+                          disabled={installingModBase || downloading || repairingVersion || scanningMinecraft}
+                          onClick={() => void installMinecraftModBase()}
+                        >
+                          {installingModBase ? <Spinner size={13} /> : null}
+                          <span>{installingModBase ? t('minecraft.installingModBase') : t('minecraft.downloadModBase')}</span>
+                        </button>
+                      </div>
+                      <p className="field-help">{t('minecraft.modBaseDownloaderHelp')}</p>
+                      {installingModBase && downloadProgress ? (
+                        <p className="field-help">{downloadPhaseLabel} {downloadPercent}%{downloadBytesLabel ? ` · ${downloadBytesLabel}` : ''}{downloadSpeedLabel ? ` · ${downloadSpeedLabel}` : ''}</p>
                       ) : null}
                     </div>
                   ) : null}
@@ -990,7 +1065,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                         </button>
                         {downloading && downloadProgress ? (
                           <span className="minecraft-download-status">
-                            {downloadPhaseLabel} {downloadProgress.current}/{downloadProgress.total} ({downloadPercent}%)
+                            {downloadPhaseLabel} {downloadProgress.current}/{downloadProgress.total} ({downloadPercent}%){downloadBytesLabel ? ` · ${downloadBytesLabel}` : ''}{downloadSpeedLabel ? ` · ${downloadSpeedLabel}` : ''}
                           </span>
                         ) : null}
                         {downloading ? (
@@ -1109,7 +1184,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                   <span>{downloadingJava ? t('minecraft.javaDownloading') : t('minecraft.javaDownload')}</span>
                 </button>
                 {downloadingJava && downloadProgress ? (
-                  <span className="minecraft-download-status">{downloadPhaseLabel}</span>
+                  <span className="minecraft-download-status">{downloadPhaseLabel}{downloadBytesLabel ? ` · ${downloadBytesLabel}` : ''}{downloadSpeedLabel ? ` · ${downloadSpeedLabel}` : ''}</span>
                 ) : null}
               </div>
               <p className="field-help">{t('minecraft.javaHelp')}</p>
