@@ -2,22 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-// The public device-code client shown by Microsoft is determined by the Azure
-// app registration (client id), not by text in the UI. The legacy id below is
-// only a compatibility fallback so existing installs keep signing in. Set
-// SYTRONIC_MICROSOFT_CLIENT_ID (and optionally SYTRONIC_MICROSOFT_TENANT) to
-// the Sytronic Runner app registration to use our own application identity.
+// Microsoft shows the app registration name on its sign-in and consent pages.
+// This is Sytronic Runner's own public app registration (registered under the
+// project's Entra tenant). Forks can override the client id/tenant with the
+// environment variables without changing the source.
+const SYTRONIC_MICROSOFT_CLIENT_ID = 'a943663f-425f-4df0-9e96-27a02e5267d1';
+const LEGACY_MICROSOFT_CLIENT_ID = '00000000402b5328';
 const configuredMicrosoftClientId = String(process.env.SYTRONIC_MICROSOFT_CLIENT_ID || '').trim();
-const configuredMicrosoftTenant = String(process.env.SYTRONIC_MICROSOFT_TENANT || 'consumers').trim() || 'consumers';
-export const MICROSOFT_CLIENT_ID = configuredMicrosoftClientId || '00000000402b5328';
+const configuredMicrosoftTenant = String(process.env.SYTRONIC_MICROSOFT_TENANT || 'common').trim() || 'common';
+export const MICROSOFT_CLIENT_ID = configuredMicrosoftClientId || SYTRONIC_MICROSOFT_CLIENT_ID;
 export const MICROSOFT_SCOPE = 'XboxLive.signin offline_access';
 const MICROSOFT_IDENTITY_BASE = `https://login.microsoftonline.com/${encodeURIComponent(configuredMicrosoftTenant)}/oauth2/v2.0`;
-const DEVICE_CODE_URL = configuredMicrosoftClientId
-  ? `${MICROSOFT_IDENTITY_BASE}/devicecode`
-  : 'https://login.live.com/oauth20_connect.srf';
-const TOKEN_URL = configuredMicrosoftClientId
-  ? `${MICROSOFT_IDENTITY_BASE}/token`
-  : 'https://login.live.com/oauth20_token.srf';
+const DEVICE_CODE_URL = `${MICROSOFT_IDENTITY_BASE}/devicecode`;
+const TOKEN_URL = `${MICROSOFT_IDENTITY_BASE}/token`;
+const LEGACY_TOKEN_URL = 'https://login.live.com/oauth20_token.srf';
 const XBOX_LIVE_URL = 'https://user.auth.xboxlive.com/user/authenticate';
 const XSTS_URL = 'https://xsts.auth.xboxlive.com/xsts/authorize';
 const MINECRAFT_LOGIN_URL = 'https://api.minecraftservices.com/authentication/login_with_xbox';
@@ -129,7 +127,7 @@ export async function requestDeviceCode({ fetchImpl = globalThis.fetch } = {}) {
   const result = await postForm(
     fetchImpl,
     DEVICE_CODE_URL,
-    { client_id: MICROSOFT_CLIENT_ID, scope: MICROSOFT_SCOPE, response_type: 'device_code' },
+    { client_id: MICROSOFT_CLIENT_ID, scope: MICROSOFT_SCOPE },
     'Microsoft sign-in',
   );
   if (!result.ok || !result.data?.device_code || !result.data?.user_code) {
@@ -171,6 +169,22 @@ async function refreshMicrosoftToken(refreshToken, fetchImpl) {
     'Microsoft sign-in',
   );
   if (!result.ok || !result.data?.access_token) {
+    // Refresh tokens issued before 0.6.14 belong to the old public client.
+    // They cannot be redeemed by the Sytronic Runner client, so give already
+    // signed-in users a chance to rotate them using the original endpoint.
+    if (MICROSOFT_CLIENT_ID !== LEGACY_MICROSOFT_CLIENT_ID) {
+      try {
+        const legacy = await postForm(
+          fetchImpl,
+          LEGACY_TOKEN_URL,
+          { grant_type: 'refresh_token', client_id: LEGACY_MICROSOFT_CLIENT_ID, refresh_token: refreshToken },
+          'Microsoft sign-in',
+        );
+        if (legacy.ok && legacy.data?.access_token) return legacy.data;
+      } catch {
+        /* report the original sign-in error below */
+      }
+    }
     throw new Error('Your Microsoft sign-in has expired. Sign in again.');
   }
   return result.data;
@@ -643,7 +657,7 @@ export class MinecraftAuthManager {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'User-Agent': 'Sytronic-Runner/0.6.13',
+          'User-Agent': 'Sytronic-Runner/0.6.14',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: body === null ? undefined : JSON.stringify(body),
