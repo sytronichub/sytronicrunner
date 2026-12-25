@@ -4,7 +4,7 @@ A minimal, **local-first** mod launcher for anime games on Windows.
 
 Sytronic Runner brings game profiles, a per-profile mod library, and launch-time mod staging into one desktop app. It has no online Workshop, resource catalog, feeds, or download manager. Game content comes from files you choose on this PC. Minecraft: Java Edition profiles can sign in with a Microsoft account to launch the game with its official session.
 
-Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronicrunner) · Releases: [latest version](https://github.com/sytronichub/sytronicrunner/releases/latest)
+Website: [runner.sytronichub.com](https://runner.sytronichub.com) | Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronicrunner) · Releases: [latest version](https://github.com/sytronichub/sytronicrunner/releases/latest)
 
 > **Sample content:** The first launch includes a clearly labelled sample profile called **Starlit Echo** with six sample library entries and a harmless bundled demo executable. It is there to show the profile, import, library, and launch flows safely. Real mods are folders in the 3DMigoto style, with `mod.ini` at the root.
 
@@ -33,6 +33,19 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 - **Local-first & opt-in network:** no telemetry and no background remote checks. Online discovery, CurseForge/MCIM mirror resolution, Modrinth downloads, Microsoft/authlib sign-in, and Minecraft file downloads run only when you open the relevant browser/import or press a shown action. Content sources and download hosts are restricted to the documented hosts in the source.
 
 ## Quick start
+
+### Project website
+
+The official site lives at [runner.sytronichub.com](https://runner.sytronichub.com), published with GitHub Pages from the generated `site/` directory. It includes an Apple-inspired product homepage, privacy policy and terms of use in the same five languages as the app (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`).
+
+```powershell
+npm run site:build        # regenerate localized HTML/CSS, OG image, sitemap and CNAME
+npm run site:screenshots  # recapture real app screenshots in all five languages
+npm run site:previews     # recapture localized website preview images
+```
+
+Localized app screenshots live in `site/assets/screenshots/<language>/`; website preview screenshots live in `docs/site-previews/`. The generated site goes into `site/` and is published to the `gh-pages` branch.
+
 
 ### Portable build
 
