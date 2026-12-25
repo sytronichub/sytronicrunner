@@ -296,6 +296,30 @@ try {
   await page.waitForFunction(() => document.querySelector('.launch-main h2')?.textContent === 'Starlit Echo');
   assert.equal((await page.locator('.crumb-root').innerText()).trim(), 'Starlit Echo');
 
+  // 6b. Batch management: select all, duplicate, select the copy, remove it, and leave batch mode.
+  await page.locator('.profile-batch-toggle').click();
+  assert.equal(await page.locator('.profile-batch-tools').count(), 1);
+  await page.locator('.batch-select-all').click();
+  assert.match(await page.locator('.batch-selected-count').innerText(), /^1 selected$/);
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.profile-row').length === 2);
+  const copiedProfileRow = page.locator('.profile-row').filter({ hasText: 'Starlit Echo (2)' });
+  await copiedProfileRow.waitFor({ state: 'visible' });
+  assert.equal(await copiedProfileRow.getAttribute('role'), 'checkbox');
+  await copiedProfileRow.click();
+  assert.match(await page.locator('.batch-selected-count').innerText(), /^1 selected$/);
+  await page.locator('.batch-action--danger').click();
+  await page.waitForFunction(() => document.querySelector('.modal-heading h2')?.textContent?.includes('Remove selected games?'));
+  await modal().locator('.modal-footer .btn-danger').click();
+  await waitModalClosed();
+  await page.waitForFunction(() => document.querySelectorAll('.profile-row').length === 1);
+  assert.equal(await page.locator('.profile-row').filter({ hasText: 'Starlit Echo (2)' }).count(), 0);
+  await page.locator('.profile-batch-toggle').click();
+  assert.equal(await page.locator('.profile-batch-tools').count(), 0);
+  const afterBatch = await page.evaluate(() => window.sytronic.bootstrap());
+  assert.equal(afterBatch.workspace.profiles.length, 1);
+  assert.equal(afterBatch.workspace.profiles[0].name, 'Starlit Echo');
+
   // 7. The persisted workspace is version 5 and contains no download/feed state.
   const workspace = JSON.parse(fs.readFileSync(path.join(dataDir, 'workspace.json'), 'utf8'));
   assert.equal(workspace.version, 5);

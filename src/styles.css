@@ -3571,3 +3571,26 @@ code {
 .minecraft-modbase-row .text-input { flex: 1; min-width: 0; }
 
 .minecraft-user-code-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.side-section-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.profile-batch-toggle { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: #7f8a90; font-family: var(--mono); font-size: 8px; letter-spacing: 0.04em; cursor: pointer; white-space: nowrap; }
+.profile-batch-toggle:hover { background: #232a30; color: #d6dcdd; }
+.profile-batch-toggle.is-active { background: #352720; color: #ffad86; }
+.profile-batch-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; padding: 6px 8px; border: 1px solid #2a3339; border-radius: 6px; background: #191e22; }
+.batch-select-all { display: inline-flex; align-items: center; gap: 6px; min-height: 20px; padding: 0; border: 0; background: transparent; color: #aeb7bb; font-size: 10px; line-height: 1.2; cursor: pointer; }
+.batch-select-all:hover { color: #f0f3f1; }
+.batch-selected-count { font-family: var(--mono); font-size: 8.5px; color: #7c888e; white-space: nowrap; }
+.profile-select-box { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; border: 1px solid #465158; border-radius: 3px; color: #1b0e07; background: transparent; }
+.profile-select-box.is-selected { background: var(--accent); border-color: var(--accent); color: #1b0e07; }
+.profile-row.is-selectable { padding-left: 8px; gap: 7px; }
+.profile-row.is-selected { background: #2b241f; color: #f6ede8; }
+.profile-row.is-selected:hover { background: #302821; }
+.profile-row.is-selected .profile-row-meta { color: #b39a8d; }
+.profile-batch-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
+.profile-batch-buttons { display: flex; gap: 6px; }
+.batch-action { display: inline-flex; align-items: center; justify-content: center; flex: 1; gap: 4px; min-height: 29px; padding: 0 7px; border: 1px solid #343c42; border-radius: 5px; background: #1b2024; color: #bdc8cc; font-size: 10px; line-height: 1.15; cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
+.batch-action:hover:not(:disabled) { background: #252c31; border-color: #525c63; color: #f2f4f2; }
+.batch-action:disabled { opacity: 0.42; cursor: not-allowed; }
+.batch-action--danger { border-color: #4a332f; background: #231b19; color: #d7a296; }
+.batch-action--danger:hover:not(:disabled) { border-color: #79493e; background: #36211d; color: #ffd8cb; }
+.batch-running-hint { margin: 0; padding: 0 2px; color: #d49a82; font-size: 9px; line-height: 1.45; }

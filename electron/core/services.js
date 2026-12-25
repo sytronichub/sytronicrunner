@@ -41,7 +41,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.14', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.15', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -204,6 +204,98 @@ export class RunnerService extends EventEmitter {
     this.store.log('profile', 'Profile removed', `${profile.name} · ${profileMods.length} library entries removed`);
     this.store.save();
     this.emitChanged();
+  }
+
+  batchProfileIds(profileIds) {
+    if (!Array.isArray(profileIds)) throw new Error('Select at least one game profile.');
+    return [...new Set(profileIds.map((id) => String(id || '').trim()).filter(Boolean))];
+  }
+
+  removeProfiles(profileIds) {
+    const ids = this.batchProfileIds(profileIds);
+    if (!ids.length) throw new Error('Select at least one game profile.');
+    // Validate every target before touching anything, so a running profile
+    // cannot leave the batch half removed.
+    for (const id of ids) {
+      this.profile(id);
+      this.ensureNotRunning(id);
+    }
+    for (const id of ids) this.removeProfile(id);
+    return ids;
+  }
+
+  duplicateProfiles(profileIds) {
+    const ids = this.batchProfileIds(profileIds);
+    if (!ids.length) throw new Error('Select at least one game profile.');
+    for (const id of ids) {
+      this.profile(id);
+      this.ensureNotRunning(id);
+    }
+    const created = [];
+    const createdModIds = [];
+    const usedNames = new Set(this.store.state.profiles.map((item) => item.name.toLowerCase()));
+    const stamp = new Date().toISOString();
+    try {
+      for (const sourceId of ids) {
+        const source = this.profile(sourceId);
+        let copyNumber = 2;
+        let name = `${source.name} (${copyNumber})`;
+        while (usedNames.has(name.toLowerCase())) {
+          copyNumber += 1;
+          name = `${source.name} (${copyNumber})`;
+        }
+        const copyId = makeId('game');
+        const copy = JSON.parse(JSON.stringify(source));
+        copy.id = copyId;
+        copy.name = name;
+        copy.createdAt = stamp;
+        copy.lastPlayedAt = null;
+        copy.isSample = false;
+        delete copy.iconDataUrl;
+        delete copy.imageDataUrl;
+        delete copy.iconSource;
+
+        const copiedMods = [];
+        for (const sourceMod of this.store.state.mods.filter((mod) => mod.profileId === sourceId)) {
+          const modId = makeId('mod');
+          const from = path.join(this.dataDir, 'library', sourceId, sourceMod.id);
+          const to = path.join(this.dataDir, 'library', copyId, modId);
+          if (fs.existsSync(from)) {
+            fs.mkdirSync(path.dirname(to), { recursive: true });
+            fs.cpSync(from, to, { recursive: true });
+          }
+          const copiedMod = JSON.parse(JSON.stringify(sourceMod));
+          copiedMod.id = modId;
+          copiedMod.profileId = copyId;
+          copiedMods.push(copiedMod);
+          createdModIds.push(modId);
+        }
+        for (const suffix of ['-custom.png', '.png']) {
+          const from = path.join(this.dataDir, 'icons', `${sourceId}${suffix}`);
+          if (!fs.existsSync(from)) continue;
+          fs.mkdirSync(path.join(this.dataDir, 'icons'), { recursive: true });
+          fs.copyFileSync(from, path.join(this.dataDir, 'icons', `${copyId}${suffix}`));
+        }
+        this.store.state.profiles.push(copy);
+        this.store.state.mods.push(...copiedMods);
+        usedNames.add(name.toLowerCase());
+        created.push(copy);
+      }
+    } catch (error) {
+      const createdIds = new Set(created.map((profile) => profile.id));
+      for (const id of createdIds) {
+        fs.rmSync(path.join(this.dataDir, 'library', id), { recursive: true, force: true });
+        fs.rmSync(path.join(this.dataDir, 'icons', `${id}.png`), { force: true });
+        fs.rmSync(path.join(this.dataDir, 'icons', `${id}-custom.png`), { force: true });
+      }
+      this.store.state.profiles = this.store.state.profiles.filter((profile) => !createdIds.has(profile.id));
+      this.store.state.mods = this.store.state.mods.filter((mod) => !createdModIds.includes(mod.id));
+      throw error;
+    }
+    this.store.log('profile', 'Profiles duplicated', `${created.length} game profile${created.length === 1 ? '' : 's'} duplicated`);
+    this.store.save();
+    this.emitChanged();
+    return created;
   }
 
   setActiveProfile(profileId) {
@@ -701,7 +793,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.14' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.15' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }

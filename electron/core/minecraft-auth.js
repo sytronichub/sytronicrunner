@@ -169,7 +169,7 @@ async function refreshMicrosoftToken(refreshToken, fetchImpl) {
     'Microsoft sign-in',
   );
   if (!result.ok || !result.data?.access_token) {
-    // Refresh tokens issued before 0.6.14 belong to the old public client.
+    // Refresh tokens issued before 0.6.15 belong to the old public client.
     // They cannot be redeemed by the Sytronic Runner client, so give already
     // signed-in users a chance to rotate them using the original endpoint.
     if (MICROSOFT_CLIENT_ID !== LEGACY_MICROSOFT_CLIENT_ID) {
@@ -657,7 +657,7 @@ export class MinecraftAuthManager {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'User-Agent': 'Sytronic-Runner/0.6.14',
+          'User-Agent': 'Sytronic-Runner/0.6.15',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: body === null ? undefined : JSON.stringify(body),

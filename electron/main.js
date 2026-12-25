@@ -934,6 +934,8 @@ function registerIpc() {
     return true;
   });
   handle('game:delete', (profileId) => service.removeProfile(profileId));
+  handle('game:delete-many', (profileIds) => service.removeProfiles(profileIds));
+  handle('game:duplicate-many', (profileIds) => service.duplicateProfiles(profileIds));
   handle('game:set-active', (profileId) => service.setActiveProfile(profileId));
 
   handle('mods:toggle', (modId, enabled) => service.toggleMod(modId, enabled));

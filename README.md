@@ -13,6 +13,7 @@ Website: [runner.sytronichub.com](https://runner.sytronichub.com) | Repository: 
 ## What it does
 
 - **Game profiles** for any game, with optional quick labels for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves, plus **Minecraft: Java Edition**. Anime-game profiles record one of three editions: **China**, **International**, or **Not edition-specific** (the default).
+- **Batch game management:** use **Manage** beside **Game profiles** to multi-select profiles. Duplicate selected games (including their local mod libraries) or remove them after a confirmation. Running profiles block the whole batch before any deletion.
 - **Clean launch:** every profile has **Launch without mods**. For 3DMigoto / XXMI profiles this starts the game executable directly, bypassing the mod loader and removing previously managed staging; for Minecraft it starts the vanilla parent version with no managed mods.
 - **Minecraft: Java Edition:** choose one of two sources in the profile editor — an existing `.minecraft` folder, or **Online download** into any chosen folder where Sytronic Runner creates `.minecraft` automatically. Pick an installed vanilla version or a **mod base** such as Fabric, Quilt, Forge, or NeoForge, and optionally choose Java. Online download can also install Fabric, Quilt, Forge, or NeoForge as the mod base. A **User profile** page appears in the Workspace navigation for Minecraft, with account mode, player name, UUID, edition/account type, and a rendered character skin preview.
 - **Minecraft offline mode:** switch between **Online (Microsoft)** and **Offline** at any time in the account panel. Offline mode needs only a local username (1–16 characters) and an optional 64×64 or 64×32 PNG skin; it launches with a local offline UUID and no Microsoft sign-in or ownership check. The User profile page shows the offline user, launch mode, and local skin preview. Online Microsoft sign-in remains available and its encrypted tokens are kept while you switch modes.
@@ -48,7 +49,7 @@ The homepage app previews are responsive **HTML/CSS recreations** of the real Sy
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.14-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.15-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -158,16 +159,23 @@ While a profile is running, its profile and mod controls are locked. Close the g
 - **More MOD dependency self-healing:** when an armed MOD version does not satisfy a required range, the launcher looks up a replacement on Modrinth for the current mod id, loader, Minecraft version and range, arms it, and disarms the unsatisfied old version.
 
 
-- **Visible game windows fix (0.6.14):** game/loader/Java processes now spawn with `windowsHide: false`. Previously Node/Electron set a hidden-window STARTUPINFO flag; XXMI Launcher/3DMigoto children (for example Honkai: Star Rail CN) could run in the background with no game window.
+- **Visible game windows fix (0.6.15):** game/loader/Java processes now spawn with `windowsHide: false`. Previously Node/Electron set a hidden-window STARTUPINFO flag; XXMI Launcher/3DMigoto children (for example Honkai: Star Rail CN) could run in the background with no game window.
 
 
-- **Custom game icons & icon precedence (0.6.14):** create/edit profile shows an icon editor. Priority is **custom icon → bundled icon for a known game → icon read from the game executable → generated tile**. Custom icons accept PNG/JPG/WebP/ICO/BMP, are resized to at most 256px and stored as PNG under `icons/<profileId>-custom.png`; **Use default icon** removes the custom override. Extract-on-startup still fills missing exe icons for non-Minecraft profiles.
-- **Online MOD browser (0.6.14):** Minecraft → Add mods → **Browse Modrinth online** lets you search Modrinth filtered by the current Minecraft base version and mod loader and install the newest compatible file directly into the current profile, enabling it and recording a profile-scoped activity. Available for Fabric/Quilt/Forge/NeoForge profiles; vanilla/OptiFine/LiteLoader show an explanatory note.
-- **HMCL .zip modpack import (0.6.14):** Import modpack now accepts HMCL `.zip` archives (`modpack.json` + `minecraft/`), checks Minecraft version and loader patch against the active profile, then imports `minecraft/mods`, `resourcepacks`, and `shaderpacks` files. Other HMCL files such as configs are not copied. CurseForge manifests are not supported yet.
-- **Duplicate MOD conflict detection (0.6.14):** enabling multiple files that declare the same MOD ID now blocks launch with a clear conflicting-files list; disarm all but one.
+- **Custom game icons & icon precedence (0.6.15):** create/edit profile shows an icon editor. Priority is **custom icon → bundled icon for a known game → icon read from the game executable → generated tile**. Custom icons accept PNG/JPG/WebP/ICO/BMP, are resized to at most 256px and stored as PNG under `icons/<profileId>-custom.png`; **Use default icon** removes the custom override. Extract-on-startup still fills missing exe icons for non-Minecraft profiles.
+- **Online MOD browser (0.6.15):** Minecraft → Add mods → **Browse Modrinth online** lets you search Modrinth filtered by the current Minecraft base version and mod loader and install the newest compatible file directly into the current profile, enabling it and recording a profile-scoped activity. Available for Fabric/Quilt/Forge/NeoForge profiles; vanilla/OptiFine/LiteLoader show an explanatory note.
+- **HMCL .zip modpack import (0.6.15):** Import modpack now accepts HMCL `.zip` archives (`modpack.json` + `minecraft/`), checks Minecraft version and loader patch against the active profile, then imports `minecraft/mods`, `resourcepacks`, and `shaderpacks` files. Other HMCL files such as configs are not copied. CurseForge manifests are not supported yet.
+- **Duplicate MOD conflict detection (0.6.15):** enabling multiple files that declare the same MOD ID now blocks launch with a clear conflicting-files list; disarm all but one.
 
 
-## 0.6.14 highlights
+## Batch game management
+
+- **Manage mode:** the Game profiles header has a **Manage** button. It reveals checkboxes, select-all/clear, a live selected count, and Duplicate / Remove actions.
+- **Duplicate:** copies each selected profile and its local MOD library entries and files into new IDs. Copies get numbered names such as `Starlit Echo (2)`; copied sample profiles become regular profiles and start with no last-played time. Profile icon caches are copied too.
+- **Remove:** validates every selected profile first; if any selected game is running, nothing is removed. Otherwise a single danger confirmation removes the profiles, their mods and their library folders.
+- **Safety:** stale selections are pruned after refresh, batch controls disable while busy, and the confirmation dialog reports failures without closing.
+
+## 0.6.15 highlights
 
 - Custom game icon picker (custom → preset icon → exe icon → generated tile).
 - Multiple Microsoft accounts stored encrypted and switchable; offline/authlib accounts retained.
@@ -181,7 +189,7 @@ While a profile is running, its profile and mod controls are locked. Close the g
 Real-file validation (2026-12-25): Forge 1.20.1 47.4.32 installed; OptiFine 1.20.1 HD U I6 installed; Forge + OptiFine 1.20.1 with Forge 47.3.39 installed AND launched (243 log lines, 50s, no crash); NeoForge 20.4.253 installed AND launched (texture atlases loaded, 50s, no crash). Full detailed evidence is in `docs/live-minecraft-validation.md`.
 
 
-## 0.6.14 improvements
+## 0.6.15 improvements
 
 - **Microsoft sign-in / app identity:** sign-in now uses Sytronic Runner's own registered application (client id `a943663f-425f-4df0-9e96-27a02e5267d1`, Microsoft identity platform v2 `common` authority), so Microsoft's own sign-in and consent screens show **Sytronic Runner**. The login code has a **Copy code** button. Environment overrides remain available for forks; see `docs/microsoft-app-registration.md`. Existing refresh tokens from the old public client are tried through a compatibility fallback, and the user can sign in again when needed.
 - **Feedback:** **Feedback** appears above Settings in the sidebar and opens the GitHub Issues page in the browser.
@@ -222,7 +230,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.14` matches the `v0.6.14` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.15` matches the `v0.6.15` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -330,7 +338,7 @@ scripts/
   capture-docs.mjs        Documentation screenshots
   validate-minecraft-installers.mjs  Optional live full-game/installer validation harness
 tests/
-  backend.test.mjs        12 unit/integration tests
+  backend.test.mjs        13 unit/integration tests
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests

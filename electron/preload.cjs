@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('sytronic', {
   createGame: (input) => invoke('game:create', input),
   updateGame: (profileId, input) => invoke('game:update', profileId, input),
   deleteGame: (profileId) => invoke('game:delete', profileId),
+  deleteGames: (profileIds) => invoke('game:delete-many', profileIds),
+  duplicateGames: (profileIds) => invoke('game:duplicate-many', profileIds),
   setActiveGame: (profileId) => invoke('game:set-active', profileId),
 
   toggleMod: (modId, enabled) => invoke('mods:toggle', modId, enabled),

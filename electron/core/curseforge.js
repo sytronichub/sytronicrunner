@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 
 const MIRROR_BASE = 'https://mod.mcimirror.top/curseforge/v1';
-const USER_AGENT = 'Sytronic-Runner/0.6.14';
+const USER_AGENT = 'Sytronic-Runner/0.6.15';
 
 async function getJson(fetchImpl, url) {
   const response = await fetchImpl(url, {

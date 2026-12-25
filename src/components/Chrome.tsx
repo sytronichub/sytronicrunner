@@ -1,15 +1,21 @@
+import { useEffect, useState } from 'react';
 import type { ComponentType } from 'react';
 import {
   Activity,
+  Check,
   CheckCircle2,
   ChevronRight,
   CircleAlert,
+  Copy,
   Gamepad2,
   Info,
   Library,
+  ListChecks,
+  LoaderCircle,
   MessageSquare,
   Plus,
   Settings,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -49,6 +55,12 @@ export function Sidebar() {
   const { data, page, setPage, t } = app;
   const { profiles, activeProfileId } = data.workspace;
   const running = data.runtime.runningProfileIds;
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const selectedCount = selectedIds.size;
+  const allSelected = profiles.length > 0 && selectedCount === profiles.length;
+  const hasRunningSelection = profiles.some((profile) => selectedIds.has(profile.id) && running.includes(profile.id));
   const navItems: NavItem[] = app.activeProfile?.presetId === 'minecraft'
     ? [...PRIMARY_NAV, { id: 'minecraftProfile', labelKey: 'nav.minecraftProfile', icon: User }]
     : PRIMARY_NAV;
@@ -58,6 +70,74 @@ export function Sidebar() {
     } catch (caught) {
       app.toast(t('toast.openFeedbackFailed'), app.cleanError(caught), 'error');
     }
+  };
+  useEffect(() => {
+    setSelectedIds((current) => {
+      if (current.size === 0) return current;
+      const valid = new Set(profiles.map((profile) => profile.id));
+      const next = new Set([...current].filter((id) => valid.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [profiles]);
+  useEffect(() => {
+    if (!profiles.length && batchMode) setBatchMode(false);
+  }, [profiles.length, batchMode]);
+  const toggleBatchMode = () => {
+    if (batchBusy) return;
+    setBatchMode((current) => !current);
+    setSelectedIds(new Set());
+  };
+  const toggleSelected = (profileId: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(profileId)) next.delete(profileId);
+      else next.add(profileId);
+      return next;
+    });
+  };
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? new Set() : new Set(profiles.map((profile) => profile.id)));
+  };
+  const duplicateSelected = async () => {
+    if (batchBusy || selectedCount === 0 || hasRunningSelection) return;
+    setBatchBusy(true);
+    try {
+      const copies = await window.sytronic.duplicateGames([...selectedIds]);
+      await app.refresh();
+      setSelectedIds(new Set());
+      app.toast(
+        t('toast.batchDuplicated'),
+        t('toast.batchDuplicatedDetail', { count: copies.length }),
+        'success',
+      );
+    } catch (caught) {
+      app.toast(t('batch.duplicateFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+  const removeSelected = () => {
+    if (batchBusy || selectedCount === 0 || hasRunningSelection) return;
+    const ids = [...selectedIds];
+    const count = ids.length;
+    app.setModal({
+      type: 'confirm',
+      title: t('batch.deleteTitle'),
+      body: t('batch.deleteBody', { count }),
+      confirmLabel: t('batch.deleteConfirm'),
+      tone: 'danger',
+      onConfirm: async () => {
+        setBatchBusy(true);
+        try {
+          await window.sytronic.deleteGames(ids);
+          await app.refresh();
+          setSelectedIds(new Set());
+          app.toast(t('toast.batchDeleted'), t('toast.batchDeletedDetail', { count }), 'success');
+        } finally {
+          setBatchBusy(false);
+        }
+      },
+    });
   };
 
   return (
@@ -88,12 +168,38 @@ export function Sidebar() {
         <section className="side-section" aria-label={t('nav.gameProfiles')}>
           <div className="side-section-title">
             <span>{t('nav.gameProfiles')}</span>
-            <span className="side-section-count">{profiles.length}</span>
+            <span className="side-section-tools">
+              <span className="side-section-count">{profiles.length}</span>
+              {profiles.length > 0 ? (
+                <button
+                  type="button"
+                  className={`profile-batch-toggle ${batchMode ? 'is-active' : ''}`}
+                  aria-pressed={batchMode}
+                  title={batchMode ? t('batch.done') : t('batch.manage')}
+                  onClick={toggleBatchMode}
+                >
+                  {batchMode ? <Check size={11} strokeWidth={2.4} /> : <ListChecks size={11} strokeWidth={1.8} />}
+                  <span>{batchMode ? t('batch.done') : t('batch.manage')}</span>
+                </button>
+              ) : null}
+            </span>
           </div>
+          {batchMode ? (
+            <div className="profile-batch-tools">
+              <button type="button" className="batch-select-all" aria-pressed={allSelected} onClick={toggleSelectAll}>
+                <span className={`profile-select-box ${allSelected ? 'is-selected' : ''}`} aria-hidden="true">
+                  {allSelected ? <Check size={10} strokeWidth={2.5} /> : null}
+                </span>
+                <span>{allSelected ? t('batch.clear') : t('batch.selectAll')}</span>
+              </button>
+              <span className="batch-selected-count">{t('batch.selected', { count: selectedCount })}</span>
+            </div>
+          ) : null}
           <div className="profile-list">
             {profiles.map((profile) => {
               const isActive = profile.id === activeProfileId;
               const isRunning = running.includes(profile.id);
+              const isSelected = batchMode && selectedIds.has(profile.id);
               const profileMeta = profile.isSample
                 ? t('nav.sample')
                 : [profile.loaderFamily, editionLabel(t, profile.edition)].filter(Boolean).join(' · ');
@@ -101,14 +207,26 @@ export function Sidebar() {
                 <button
                   key={profile.id}
                   type="button"
-                  className={`profile-row ${isActive ? 'is-active' : ''}`}
-                  title={`${profile.name} · ${profileMeta}`}
-                  aria-current={isActive ? 'true' : undefined}
+                  className={`profile-row ${isActive ? 'is-active' : ''} ${isSelected ? 'is-selected' : ''} ${batchMode ? 'is-selectable' : ''}`}
+                  title={batchMode ? t('batch.selectProfile', { name: profile.name }) : `${profile.name} · ${profileMeta}`}
+                  aria-current={!batchMode && isActive ? 'true' : undefined}
+                  role={batchMode ? 'checkbox' : undefined}
+                  aria-checked={batchMode ? isSelected : undefined}
+                  aria-label={batchMode ? t('batch.selectProfile', { name: profile.name }) : undefined}
                   onClick={() => {
+                    if (batchMode) {
+                      toggleSelected(profile.id);
+                      return;
+                    }
                     if (!isActive) void app.setActiveProfile(profile.id);
                     setPage('overview');
                   }}
                 >
+                  {batchMode ? (
+                    <span className={`profile-select-box ${isSelected ? 'is-selected' : ''}`} aria-hidden="true">
+                      {isSelected ? <Check size={11} strokeWidth={2.4} /> : null}
+                    </span>
+                  ) : null}
                   <ProfileIcon profile={profile} size="xs" />
                   <span className="profile-row-copy">
                     <span className="profile-row-name">{profile.name}</span>
@@ -122,10 +240,36 @@ export function Sidebar() {
               );
             })}
           </div>
-          <button type="button" className="add-game-button" onClick={() => app.setModal({ type: 'game' })}>
-            <Plus size={14} />
-            <span>{t('nav.addGame')}</span>
-          </button>
+          {batchMode ? (
+            <div className="profile-batch-actions">
+              {hasRunningSelection ? <p className="batch-running-hint">{t('batch.runningHint')}</p> : null}
+              <div className="profile-batch-buttons">
+                <button
+                  type="button"
+                  className="batch-action"
+                  disabled={batchBusy || selectedCount === 0 || hasRunningSelection}
+                  onClick={() => void duplicateSelected()}
+                >
+                  {batchBusy ? <LoaderCircle size={13} className="spin" /> : <Copy size={13} />}
+                  <span>{t('batch.duplicate')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="batch-action batch-action--danger"
+                  disabled={batchBusy || selectedCount === 0 || hasRunningSelection}
+                  onClick={removeSelected}
+                >
+                  <Trash2 size={13} />
+                  <span>{t('batch.remove')}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="add-game-button" onClick={() => app.setModal({ type: 'game' })}>
+              <Plus size={14} />
+              <span>{t('nav.addGame')}</span>
+            </button>
+          )}
         </section>
       </div>
 

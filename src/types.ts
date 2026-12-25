@@ -280,6 +280,8 @@ export interface SytronicBridge {
   createGame(input: Record<string, unknown>): Promise<GameProfile>;
   updateGame(profileId: string, input: Record<string, unknown>): Promise<GameProfile>;
   deleteGame(profileId: string): Promise<void>;
+  deleteGames(profileIds: string[]): Promise<string[]>;
+  duplicateGames(profileIds: string[]): Promise<GameProfile[]>;
   setActiveGame(profileId: string): Promise<void>;
 
   toggleMod(modId: string, enabled: boolean): Promise<Mod>;

@@ -417,3 +417,39 @@ test('launching stages armed mods, starts the demo, and records the exit', async
   assert.match(report, /Staged folders: 4/);
   assert.match(store.state.activity[0].title, /Session closed/);
 });
+
+test('batch profile management duplicates libraries and validates all targets before removal', (t) => {
+  const { dataDir, service } = makeServices(t);
+  const original = service.profile('demo-profile');
+  const originalMods = service.store.state.mods.filter((mod) => mod.profileId === original.id);
+  assert.ok(originalMods.length >= 4);
+
+  const copies = service.duplicateProfiles([original.id]);
+  assert.equal(copies.length, 1);
+  const copy = copies[0];
+  assert.notEqual(copy.id, original.id);
+  assert.equal(copy.name, 'Starlit Echo (2)');
+  assert.equal(copy.isSample, false);
+  assert.equal(copy.lastPlayedAt, null);
+  const copiedMods = service.store.state.mods.filter((mod) => mod.profileId === copy.id);
+  assert.equal(copiedMods.length, originalMods.length);
+  assert.equal(copiedMods.some((mod) => originalMods.some((source) => source.id === mod.id)), false);
+  assert.ok(copiedMods.every((mod) => fs.existsSync(path.join(dataDir, 'library', copy.id, mod.id))));
+
+  const second = service.duplicateProfiles([original.id])[0];
+  assert.equal(second.name, 'Starlit Echo (3)');
+  assert.equal(service.duplicateProfiles([original.id])[0].name, 'Starlit Echo (4)');
+
+  // A running member blocks the whole removal before the first file is touched.
+  service.running.set(second.id, {});
+  assert.throws(() => service.removeProfiles([copy.id, second.id]), /Close the game/);
+  assert.equal(service.store.state.profiles.some((profile) => profile.id === copy.id), true);
+  service.running.delete(second.id);
+
+  assert.deepEqual(service.removeProfiles([copy.id, second.id]).sort(), [copy.id, second.id].sort());
+  assert.equal(service.store.state.profiles.some((profile) => profile.id === copy.id || profile.id === second.id), false);
+  assert.equal(service.store.state.mods.some((mod) => mod.profileId === copy.id || mod.profileId === second.id), false);
+  assert.equal(fs.existsSync(path.join(dataDir, 'library', copy.id)), false);
+  assert.equal(service.store.state.profiles.some((profile) => profile.id === original.id), true);
+  assert.equal(service.store.state.mods.filter((mod) => mod.profileId === original.id).length, originalMods.length);
+});
