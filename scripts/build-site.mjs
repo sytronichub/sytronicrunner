@@ -7,6 +7,7 @@ import zhCN from './site-i18n/zh-CN.mjs';
 import zhTW from './site-i18n/zh-TW.mjs';
 import ja from './site-i18n/ja.mjs';
 import ko from './site-i18n/ko.mjs';
+import { libraryReplica, overviewReplica } from './site-replica.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'site');
@@ -157,11 +158,92 @@ function footer(locale, page) {
 </footer>`;
 }
 
+function structuredData(locale, page, title, description) {
+  const canonical = `${siteOrigin}${pagePaths[page](locale.code)}`;
+  const homeUrl = `${siteOrigin}${pagePaths.home(locale.code)}`;
+  const organizationId = `${siteOrigin}/#organization`;
+  const websiteId = `${siteOrigin}/#website`;
+  const softwareId = `${siteOrigin}/#software`;
+  const imageUrl = assetUrl('/assets/og-image.png');
+  const licenseUrl = `${repoUrl}/blob/main/LICENSE`;
+  const languages = locales.map((item) => item.htmlLang);
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': organizationId,
+        name: 'Sytronic Runner contributors',
+        url: repoUrl,
+        logo: {
+          '@type': 'ImageObject',
+          url: assetUrl('/assets/icon.png'),
+          width: 512,
+          height: 512,
+        },
+        sameAs: [repoUrl, 'https://github.com/sytronichub'],
+      },
+      {
+        '@type': 'WebSite',
+        '@id': websiteId,
+        name: 'Sytronic Runner',
+        url: siteOrigin,
+        inLanguage: languages,
+        publisher: { '@id': organizationId },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': softwareId,
+        name: 'Sytronic Runner',
+        description: locale.content.description,
+        url: `${siteOrigin}/`,
+        downloadUrl: `${repoUrl}/releases/latest`,
+        image: imageUrl,
+        applicationCategory: 'GameApplication',
+        applicationSubCategory: 'Game launcher',
+        operatingSystem: 'Windows 10, Windows 11 (x64)',
+        softwareVersion: version,
+        license: licenseUrl,
+        isAccessibleForFree: true,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+        },
+        publisher: { '@id': organizationId },
+      },
+      {
+        '@type': 'WebPage',
+        '@id': `${canonical}#webpage`,
+        url: canonical,
+        name: title,
+        description,
+        inLanguage: locale.htmlLang,
+        isPartOf: { '@id': websiteId },
+        about: { '@id': softwareId },
+        primaryImageOfPage: {
+          '@type': 'ImageObject',
+          url: imageUrl,
+          width: 1200,
+          height: 630,
+        },
+        dateModified: updated,
+        publisher: { '@id': organizationId },
+      },
+    ],
+  };
+}
+
 function documentHtml({ locale, page, title, description, bodyClass = '', body }) {
   const canonical = `${siteOrigin}${pagePaths[page](locale.code)}`;
   const alternates = locales
     .map((item) => `<link rel="alternate" hreflang="${item.htmlLang}" href="${siteOrigin}${pagePaths[page](item.code)}">`)
     .join('\n  ');
+  const alternateOgLocales = locales
+    .filter((item) => item.code !== locale.code)
+    .map((item) => `<meta property="og:locale:alternate" content="${item.ogLocale}">`)
+    .join('\n  ');
+  const jsonLd = JSON.stringify(structuredData(locale, page, title, description)).replaceAll('<', '\\u003c');
   return `<!doctype html>
 <html lang="${locale.htmlLang}">
 <head>
@@ -170,6 +252,9 @@ function documentHtml({ locale, page, title, description, bodyClass = '', body }
   <script>document.documentElement.classList.add('js');</script>
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="Sytronic Runner contributors">
+  <meta name="application-name" content="Sytronic Runner">
   <meta name="theme-color" content="${page === 'home' ? '#050506' : '#fbfbfd'}">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sytronic Runner">
@@ -177,17 +262,27 @@ function documentHtml({ locale, page, title, description, bodyClass = '', body }
   <meta property="og:description" content="${escapeHtml(description)}">
   <meta property="og:url" content="${canonical}">
   <meta property="og:image" content="${assetUrl('/assets/og-image.png')}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${escapeHtml(title)}">
   <meta property="og:locale" content="${locale.ogLocale}">
+  ${alternateOgLocales}
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(title)}">
   <meta name="twitter:description" content="${escapeHtml(description)}">
   <meta name="twitter:image" content="${assetUrl('/assets/og-image.png')}">
+  <meta name="twitter:image:alt" content="${escapeHtml(title)}">
   <link rel="icon" type="image/png" href="/assets/favicon.png">
   <link rel="apple-touch-icon" href="/assets/icon.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/replica.css">
+  ${page === 'home' ? '<link rel="preload" href="/assets/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>' : ''}
   <link rel="canonical" href="${canonical}">
+  <link rel="sitemap" type="application/xml" href="/sitemap.xml">
   ${alternates}
   <link rel="alternate" hreflang="x-default" href="${siteOrigin}${pagePaths[page]('en')}">
+  <script type="application/ld+json">${jsonLd}</script>
 </head>
 <body data-page="${page}" data-lang="${locale.code}"${bodyClass ? ` class="${bodyClass}"` : ''}>
   <a class="skip-link" href="#main">${escapeHtml(skipLabels[locale.code])}</a>
@@ -206,7 +301,6 @@ ${body}
 
 function homeBody(locale) {
   const c = locale.content;
-  const langPrefix = locale.code;
   const features = c.features.items
     .map((item, index) => {
       const dark = index === 3 ? ' feature-card--dark' : '';
@@ -234,7 +328,7 @@ function homeBody(locale) {
           <div class="hero__stage">
             <div class="hero__glow" aria-hidden="true"></div>
             <figure class="product-frame product-frame--hero">
-              <img src="/assets/screenshots/${langPrefix}/overview.png" width="1380" height="900" alt="${escapeHtml(c.hero.alt)}" loading="eager" fetchpriority="high">
+              ${overviewReplica(locale, c, version)}
             </figure>
           </div>
         </div>
@@ -262,7 +356,7 @@ ${features}
         <div class="showcase__inner">
           <div class="showcase__visual reveal">
             <figure class="product-frame">
-              <img src="/assets/screenshots/${langPrefix}/library.png" width="1380" height="900" alt="${escapeHtml(c.showcase.alt)}" loading="lazy">
+              ${libraryReplica(locale, c, version)}
             </figure>
           </div>
           <div class="showcase__copy reveal">
@@ -417,6 +511,13 @@ async function main() {
   fs.mkdirSync(path.join(outDir, 'assets'), { recursive: true });
   fs.copyFileSync(path.join(sourceDir, 'styles.css'), path.join(outDir, 'styles.css'));
   fs.copyFileSync(path.join(sourceDir, 'site.js'), path.join(outDir, 'site.js'));
+  fs.copyFileSync(path.join(sourceDir, 'replica.css'), path.join(outDir, 'replica.css'));
+  fs.mkdirSync(path.join(outDir, 'assets', 'fonts'), { recursive: true });
+  const fontSource = path.join(root, 'node_modules', '@fontsource-variable', 'ibm-plex-sans', 'files');
+  const monoSource = path.join(root, 'node_modules', '@fontsource', 'ibm-plex-mono', 'files');
+  fs.copyFileSync(path.join(fontSource, 'ibm-plex-sans-latin-wght-normal.woff2'), path.join(outDir, 'assets', 'fonts', 'ibm-plex-sans-latin.woff2'));
+  fs.copyFileSync(path.join(fontSource, 'ibm-plex-sans-latin-ext-wght-normal.woff2'), path.join(outDir, 'assets', 'fonts', 'ibm-plex-sans-latin-ext.woff2'));
+  fs.copyFileSync(path.join(monoSource, 'ibm-plex-mono-latin-500-normal.woff2'), path.join(outDir, 'assets', 'fonts', 'ibm-plex-mono-latin-500.woff2'));
   const iconPath = path.join(root, 'resources', 'icon.png');
   fs.copyFileSync(iconPath, path.join(outDir, 'assets', 'icon.png'));
   await sharp(iconPath).resize(240, 240).png().toFile(path.join(outDir, 'assets', 'logo-240.png'));
@@ -430,7 +531,7 @@ async function main() {
   for (const page of ['home', 'privacy', 'terms']) {
     const pageLinks = locales
       .map((locale) => `<xhtml:link rel="alternate" hreflang="${locale.htmlLang}" href="${siteOrigin}${pagePaths[page](locale.code)}"/>`)
-      .join('');
+      .join('') + `<xhtml:link rel="alternate" hreflang="x-default" href="${siteOrigin}${pagePaths[page]('en')}"/>`;
     for (const locale of locales) {
       sitemapEntries.push(
         `<url><loc>${siteOrigin}${pagePaths[page](locale.code)}</loc>${pageLinks}<lastmod>${updated}</lastmod><changefreq>monthly</changefreq><priority>${page === 'home' ? '1.0' : '0.6'}</priority></url>`,

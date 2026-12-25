@@ -31,7 +31,6 @@
     "test:all": "npm run check:i18n && npm test && npm run test:ui && npm run test:tray && npm run test:i18n && npm run test:update-ui && npm run test:minecraft-ui",
     "docs:screenshots": "node scripts/capture-docs.mjs",
     "site:build": "node scripts/build-site.mjs",
-    "site:screenshots": "node scripts/capture-site-screenshots.mjs",
     "site:previews": "node scripts/capture-site-previews.mjs",
     "build:demo": "node scripts/build-demo.mjs",
     "build:icon": "node scripts/build-icon.mjs",

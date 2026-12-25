@@ -1,0 +1,1182 @@
+/* The app previews on this site are live HTML/CSS recreations, not screenshots. */
+
+@font-face {
+  font-family: "Sytronic Plex";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("/assets/fonts/ibm-plex-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
+    U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+    U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Sytronic Plex";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("/assets/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Sytronic Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/fonts/ibm-plex-mono-latin-500.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+.app-replica {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  aspect-ratio: 1380 / 900;
+  overflow: hidden;
+  container-type: inline-size;
+  color: #1c2124;
+  background: #f3f2ee;
+  font-family: "Sytronic Plex", "IBM Plex Sans Variable", "Segoe UI", "Microsoft YaHei UI",
+    "Microsoft YaHei", "PingFang SC", "Hiragino Sans", "Yu Gothic UI", "Malgun Gothic", sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  isolation: isolate;
+}
+
+.app-replica *,
+.app-replica *::before,
+.app-replica *::after {
+  box-sizing: border-box;
+}
+
+.app-replica * {
+  min-width: 0;
+}
+
+.app-replica svg {
+  display: block;
+}
+
+.app-replica strong,
+.app-replica em,
+.app-replica small {
+  font-style: normal;
+}
+
+.app-replica p,
+.app-replica dl,
+.app-replica dd {
+  margin: 0;
+}
+
+.rep-titlebar {
+  display: flex;
+  flex: 0 0 2.608cqw;
+  align-items: center;
+  height: 2.608cqw;
+  padding: 0 1.3cqw;
+  color: #e5e6e2;
+  background: #16191c;
+}
+
+.rep-titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.58cqw;
+  white-space: nowrap;
+}
+
+.rep-brand-logo {
+  flex: none;
+  width: 1.45cqw;
+  height: 1.45cqw;
+  overflow: hidden;
+  border-radius: 0.35cqw;
+}
+
+.rep-brand-strong {
+  font-size: 0.8cqw;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+.rep-brand-rule {
+  width: 1px;
+  height: 0.87cqw;
+  background: #41484e;
+}
+
+.rep-brand-light {
+  color: #8d959b;
+  font-size: 0.72cqw;
+  font-weight: 450;
+  letter-spacing: 0.14em;
+}
+
+.rep-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  color: #1c2124;
+  background: #f3f2ee;
+  font-size: 0.942cqw;
+  line-height: 1.45;
+}
+
+.rep-sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 15.8%;
+  overflow: hidden;
+  color: #d9dcda;
+  background: #16191c;
+}
+
+.rep-side-inner {
+  flex: 1;
+  min-height: 0;
+  padding: 1.02cqw 0.72cqw;
+  overflow: hidden;
+}
+
+.rep-side-label {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.35cqw 0.95cqw;
+  color: #7b858b;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.55cqw;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.rep-side-label--profiles {
+  margin-top: 0.4cqw;
+  padding-top: 0;
+}
+
+.rep-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15cqw;
+  margin-top: 0.35cqw;
+}
+
+.rep-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.72cqw;
+  height: 2.15cqw;
+  padding: 0 0.95cqw;
+  border-radius: 0.42cqw;
+  color: #aeb5b8;
+  font-size: 0.86cqw;
+  font-weight: 450;
+  letter-spacing: -0.005em;
+}
+
+.rep-nav-item .rep-icon {
+  flex: none;
+  width: 1.05cqw;
+  height: 1.05cqw;
+  opacity: 0.72;
+}
+
+.rep-nav-item.is-active {
+  color: #f1f2ed;
+  background: #242b30;
+}
+
+.rep-nav-item.is-active::before {
+  position: absolute;
+  top: 18%;
+  bottom: 18%;
+  left: 0;
+  width: 0.16cqw;
+  border-radius: 0 1px 1px 0;
+  background: #ef5b27;
+  content: "";
+}
+
+.rep-nav-item.is-active .rep-icon {
+  color: #ef5b27;
+  opacity: 1;
+}
+
+.rep-side-rule {
+  height: 1px;
+  margin: 0.85cqw 0.35cqw 0.65cqw;
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.rep-profile-tab {
+  display: flex;
+  align-items: center;
+  gap: 0.58cqw;
+  margin: 0.15cqw 0.28cqw 0;
+  padding: 0.55cqw 0.68cqw;
+  border-radius: 0.5cqw;
+  color: #eef0ec;
+  background: #232c30;
+  box-shadow: inset 0.16cqw 0 0 #ef5b27;
+}
+
+.rep-profile-tab .rep-brand-logo {
+  width: 1.65cqw;
+  height: 1.65cqw;
+  border-radius: 0.42cqw;
+}
+
+.rep-profile-tab strong {
+  display: block;
+  font-size: 0.76cqw;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.rep-profile-tab div > span {
+  display: block;
+  margin-top: 0.1cqw;
+  color: #aeb5b8;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.54cqw;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+}
+
+.rep-add-game {
+  display: flex;
+  align-items: center;
+  gap: 0.4cqw;
+  height: 2.02cqw;
+  margin: 0.45cqw 0.25cqw 0;
+  padding: 0 0.72cqw;
+  border: 1px dashed #3f474d;
+  border-radius: 0.46cqw;
+  color: #aeb5b8;
+  font-size: 0.75cqw;
+  line-height: 1.2;
+}
+
+.rep-plus {
+  color: #8c959a;
+  font-size: 1.1cqw;
+  line-height: 1;
+}
+
+.rep-side-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55cqw;
+  flex: none;
+  padding: 0.85cqw 0.85cqw 0.55cqw;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  color: #b7bdbe;
+  font-size: 0.77cqw;
+  line-height: 1.3;
+}
+
+.rep-side-link,
+.rep-side-bottom {
+  display: flex;
+  align-items: center;
+  gap: 0.6cqw;
+}
+
+.rep-side-link .rep-icon,
+.rep-side-bottom .rep-icon {
+  flex: none;
+  width: 1.08cqw;
+  height: 1.08cqw;
+  opacity: 0.74;
+}
+
+.rep-side-bottom em {
+  margin-left: auto;
+  color: #70797f;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.55cqw;
+  font-weight: 500;
+}
+
+.rep-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #f3f2ee;
+}
+
+.rep-topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.62cqw;
+  height: 2.88cqw;
+  padding: 0 2.02cqw;
+  color: #8a8e8c;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.64cqw;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.rep-crumb-sep {
+  color: #b0b4b1;
+  font-family: "Sytronic Plex", sans-serif;
+  font-size: 0.9cqw;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.rep-page {
+  flex: 1;
+  min-height: 0;
+  padding: 1.7cqw 2.02cqw 2.6cqw;
+  overflow: hidden;
+}
+
+.rep-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.45cqw;
+  margin-bottom: 1.15cqw;
+}
+
+.rep-page-title {
+  color: #1c2124;
+  font-size: 1.52cqw;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.018em;
+}
+
+.rep-page-head-copy p {
+  max-width: 49cqw;
+  margin-top: 0.37cqw;
+  color: #747b7e;
+  font-size: 0.87cqw;
+  line-height: 1.5;
+}
+
+.rep-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  justify-content: center;
+  gap: 0.52em;
+  height: 2.6cqw;
+  padding: 0 0.96cqw;
+  border: 1px solid transparent;
+  border-radius: 0.58cqw;
+  font-size: 0.86cqw;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.rep-btn .rep-icon {
+  flex: none;
+  width: 1.03cqw;
+  height: 1.03cqw;
+}
+
+.rep-btn--outline {
+  border-color: #cbc7c0;
+  color: #31373a;
+  background: #fdfcf9;
+  box-shadow: 0 0.05cqw 0.15cqw rgba(24, 28, 31, 0.035);
+}
+
+.rep-btn--primary {
+  border-color: #ef5b27;
+  color: #fff;
+  background: #ef5b27;
+  font-weight: 600;
+  box-shadow: 0 0.12cqw 0.28cqw rgba(239, 91, 39, 0.14);
+}
+
+.rep-btn--add {
+  height: 2.65cqw;
+  padding: 0 1.05cqw;
+  font-size: 0.9cqw;
+}
+
+.rep-profile-card {
+  display: grid;
+  grid-template-columns: 17.65% minmax(0, 1fr) 22.2%;
+  height: 15.2cqw;
+  overflow: hidden;
+  border: 1px solid #e1ded7;
+  border-radius: 0.68cqw;
+  background: #fff;
+  box-shadow: 0 0.07cqw 0.15cqw rgba(24, 28, 31, 0.035);
+}
+
+.rep-profile-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 45%, #263036 0, #1a2025 52%, #151a1d 100%);
+}
+
+.rep-app-logo {
+  display: block;
+  width: 7.4cqw;
+  height: 7.4cqw;
+  overflow: hidden;
+  border-radius: 1.55cqw;
+  filter: drop-shadow(0 0.55cqw 1cqw rgba(0, 0, 0, 0.25));
+}
+
+.rep-app-logo .rep-brand-logo {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.rep-profile-badge {
+  position: absolute;
+  left: 1.05cqw;
+  bottom: 1.05cqw;
+  padding: 0.36cqw 0.52cqw;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0.28cqw;
+  color: #e3e5e0;
+  background: #20272c;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.56cqw;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rep-profile-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 1.62cqw 1.65cqw;
+}
+
+.rep-eyebrow {
+  color: #747b7e;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.62cqw;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.rep-profile-name {
+  margin-top: 0.27cqw;
+  color: #1c2124;
+  font-size: 1.88cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
+.rep-profile-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-top: 0.24cqw;
+  color: #747b7e;
+  font-size: 0.79cqw;
+  line-height: 1.3;
+}
+
+.rep-profile-path {
+  display: flex;
+  align-items: center;
+  gap: 0.38cqw;
+  width: 100%;
+  margin-top: 0.85cqw;
+  color: #747b7e;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.63cqw;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.rep-profile-path span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rep-profile-path .rep-icon {
+  flex: none;
+  width: 0.83cqw;
+  height: 0.83cqw;
+}
+
+.rep-profile-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.68cqw;
+  margin-top: 1.05cqw;
+}
+
+.rep-launch-note {
+  margin-left: 0.16cqw;
+  color: #747b7e;
+  font-size: 0.73cqw;
+  line-height: 1.3;
+}
+
+.rep-profile-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.82cqw;
+  min-width: 0;
+  padding: 1.58cqw 1.25cqw;
+  border-left: 1px solid #e1ded7;
+}
+
+.rep-profile-facts dt {
+  color: #929798;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.6cqw;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.rep-profile-facts dd {
+  margin-top: 0.28cqw;
+  overflow: hidden;
+  color: #31373a;
+  font-size: 0.75cqw;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rep-overview-lower {
+  display: grid;
+  grid-template-columns: 1.555fr 1fr;
+  align-items: start;
+  gap: 1.17cqw;
+  margin-top: 1.17cqw;
+}
+
+.rep-panel {
+  overflow: hidden;
+  border: 1px solid #e1ded7;
+  border-radius: 0.62cqw;
+  background: #fff;
+  box-shadow: 0 0.07cqw 0.15cqw rgba(24, 28, 31, 0.035);
+}
+
+.rep-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1cqw;
+  padding: 1.05cqw 1.25cqw 0.75cqw;
+  line-height: 1.2;
+}
+
+.rep-panel-head strong {
+  color: #1c2124;
+  font-size: 0.9cqw;
+  font-weight: 600;
+  letter-spacing: -0.007em;
+}
+
+.rep-panel-head small {
+  margin-left: 0.6cqw;
+  color: #929798;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.61cqw;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rep-head-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  color: #31373a;
+  font-size: 0.73cqw;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.rep-mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8cqw;
+  min-height: 3.62cqw;
+  padding: 0.65cqw 1.25cqw;
+  border-top: 1px solid #ece8e1;
+}
+
+.rep-mod-row strong {
+  display: block;
+  color: #1c2124;
+  font-size: 0.86cqw;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.rep-mod-row small {
+  display: block;
+  margin-top: 0.15cqw;
+  color: #747b7e;
+  font-size: 0.66cqw;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.rep-toggle {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 2cqw;
+  height: 1.07cqw;
+  border-radius: 99px;
+  background: #d2d0ca;
+}
+
+.rep-toggle::after {
+  position: absolute;
+  top: 0.12cqw;
+  left: 0.12cqw;
+  width: 0.83cqw;
+  height: 0.83cqw;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0.05cqw 0.15cqw rgba(0, 0, 0, 0.2);
+  content: "";
+}
+
+.rep-toggle.is-on {
+  background: #ef5b27;
+}
+
+.rep-toggle.is-on::after {
+  right: 0.12cqw;
+  left: auto;
+}
+
+.rep-activity-row {
+  display: grid;
+  grid-template-columns: 2.2cqw minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.72cqw;
+  padding: 1cqw 1.25cqw;
+  border-top: 1px solid #ece8e1;
+}
+
+.rep-activity-icon {
+  display: grid;
+  place-items: center;
+  width: 1.75cqw;
+  height: 1.75cqw;
+  border: 1px solid #e1ded7;
+  border-radius: 0.35cqw;
+  color: #747b7e;
+  background: #faf9f6;
+}
+
+.rep-activity-icon .rep-icon {
+  width: 1.05cqw;
+  height: 1.05cqw;
+}
+
+.rep-activity-row strong {
+  display: block;
+  overflow: hidden;
+  color: #1c2124;
+  font-size: 0.8cqw;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rep-activity-row small {
+  display: block;
+  overflow: hidden;
+  color: #747b7e;
+  font-size: 0.63cqw;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rep-activity-time {
+  align-self: flex-start;
+  padding-top: 0.08cqw;
+  color: #929798;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.56cqw;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.rep-library-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75cqw;
+  margin: 1.22cqw 0 0.95cqw;
+}
+
+.rep-search {
+  display: flex;
+  align-items: center;
+  gap: 0.45cqw;
+  width: 28%;
+  height: 2.55cqw;
+  padding: 0 0.78cqw;
+  border: 1px solid #d4d0c8;
+  border-radius: 0.55cqw;
+  color: #747b7e;
+  background: #faf9f6;
+  font-size: 0.79cqw;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.rep-search span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rep-search .rep-icon {
+  flex: none;
+  width: 0.93cqw;
+  height: 0.93cqw;
+}
+
+.rep-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.08cqw;
+  height: 2.55cqw;
+  padding: 0.24cqw;
+  border-radius: 0.54cqw;
+  color: #6d7477;
+  background: #eae8e2;
+  font-size: 0.75cqw;
+  line-height: 1;
+}
+
+.rep-filter span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  height: 2.08cqw;
+  padding: 0 0.72cqw;
+  border-radius: 0.38cqw;
+  white-space: nowrap;
+}
+
+.rep-filter em {
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.rep-filter .is-active {
+  color: #1c2124;
+  background: #fff;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(24, 28, 31, 0.07);
+}
+
+.rep-entry-count {
+  margin-left: auto;
+  color: #929798;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.6cqw;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rep-table {
+  overflow: hidden;
+  border: 1px solid #e1ded7;
+  border-radius: 0.62cqw;
+  background: #fff;
+  box-shadow: 0 0.07cqw 0.15cqw rgba(24, 28, 31, 0.035);
+}
+
+.rep-table-head,
+.rep-table-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 0.72fr) 5.65cqw 5.5cqw 4.35cqw;
+  align-items: center;
+  column-gap: 1.15cqw;
+}
+
+.rep-table-head {
+  height: 2.45cqw;
+  padding: 0 1.25cqw;
+  border-bottom: 1px solid #e1ded7;
+  color: #8b8f90;
+  background: #faf9f6;
+  font-family: "Sytronic Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.58cqw;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.rep-table-row {
+  min-height: 3.9cqw;
+  padding: 0.55cqw 1.25cqw;
+  border-top: 1px solid #ece8e1;
+}
+
+.rep-table-body .rep-table-row:first-child {
+  border-top: 0;
+}
+
+.rep-table-mod strong {
+  display: block;
+  color: #1c2124;
+  font-size: 0.86cqw;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.rep-table-mod small {
+  display: block;
+  margin-top: 0.08cqw;
+  color: #747b7e;
+  font-size: 0.66cqw;
+  line-height: 1.3;
+}
+
+.rep-table-cell {
+  overflow: hidden;
+  color: #555d60;
+  font-size: 0.77cqw;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rep-table-toggle {
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (max-width: 640px) {
+  .app-replica {
+    aspect-ratio: auto;
+  }
+
+  .rep-titlebar {
+    flex-basis: 5.8cqw;
+    height: 5.8cqw;
+    padding: 0 4%;
+  }
+
+  .rep-titlebar-brand {
+    gap: 1.8cqw;
+  }
+
+  .rep-brand-logo {
+    width: 4.4cqw;
+    height: 4.4cqw;
+    border-radius: 1.05cqw;
+  }
+
+  .rep-brand-strong {
+    font-size: 2.05cqw;
+  }
+
+  .rep-brand-light {
+    font-size: 1.85cqw;
+  }
+
+  .rep-brand-rule {
+    height: 2.3cqw;
+  }
+
+  .rep-sidebar {
+    display: none;
+  }
+
+  .rep-body {
+    display: block;
+    font-size: 2.1cqw;
+  }
+
+  .rep-topbar {
+    height: 5.6cqw;
+    padding: 0 4%;
+    font-size: 1.45cqw;
+    letter-spacing: 0.09em;
+  }
+
+  .rep-crumb-sep {
+    font-size: 2.1cqw;
+  }
+
+  .rep-page {
+    padding: 4% 4% 5%;
+  }
+
+  .rep-page-head {
+    gap: 2cqw;
+    margin-bottom: 3.2cqw;
+  }
+
+  .rep-page-title {
+    font-size: 3.4cqw;
+  }
+
+  .rep-page-head-copy p {
+    margin-top: 1cqw;
+    font-size: 1.95cqw;
+    line-height: 1.5;
+  }
+
+  .rep-page-head .rep-btn {
+    height: 5.6cqw;
+    padding: 0 2.2cqw;
+    border-radius: 1.25cqw;
+    font-size: 1.75cqw;
+  }
+
+  .rep-page-head .rep-btn .rep-icon {
+    width: 2.1cqw;
+    height: 2.1cqw;
+  }
+
+  .rep-profile-card {
+    grid-template-columns: 28% minmax(0, 1fr);
+    height: auto;
+    min-height: 32cqw;
+    border-radius: 1.7cqw;
+  }
+
+  .rep-app-logo {
+    width: 15cqw;
+    height: 15cqw;
+    border-radius: 3.2cqw;
+  }
+
+  .rep-profile-badge {
+    left: 7%;
+    bottom: 7%;
+    padding: 0.9cqw 1.15cqw;
+    border-radius: 0.7cqw;
+    font-size: 1.1cqw;
+  }
+
+  .rep-profile-main {
+    padding: 3.2cqw 3.1cqw;
+  }
+
+  .rep-eyebrow {
+    font-size: 1.25cqw;
+  }
+
+  .rep-profile-name {
+    margin-top: 0.8cqw;
+    font-size: 4.3cqw;
+  }
+
+  .rep-profile-meta {
+    margin-top: 0.7cqw;
+    font-size: 1.7cqw;
+  }
+
+  .rep-profile-path {
+    display: none;
+  }
+
+  .rep-profile-actions {
+    gap: 1.3cqw;
+    margin-top: 2.3cqw;
+  }
+
+  .rep-profile-actions .rep-btn {
+    height: 5.2cqw;
+    padding: 0 2cqw;
+    border-radius: 1.2cqw;
+    font-size: 1.7cqw;
+  }
+
+  .rep-launch-note,
+  .rep-profile-facts {
+    display: none;
+  }
+
+  .rep-overview-lower {
+    grid-template-columns: 1fr;
+    gap: 2.5cqw;
+    margin-top: 2.6cqw;
+  }
+
+  .rep-activity-panel {
+    display: none;
+  }
+
+  .rep-panel {
+    border-radius: 1.5cqw;
+  }
+
+  .rep-panel-head {
+    gap: 2cqw;
+    padding: 2.5cqw 2.8cqw 1.6cqw;
+  }
+
+  .rep-panel-head strong {
+    font-size: 2.05cqw;
+  }
+
+  .rep-panel-head small {
+    margin-left: 1.2cqw;
+    font-size: 1.4cqw;
+  }
+
+  .rep-head-link {
+    font-size: 1.65cqw;
+  }
+
+  .rep-mod-row {
+    gap: 2cqw;
+    min-height: 7.7cqw;
+    padding: 1.3cqw 2.8cqw;
+  }
+
+  .rep-mod-row strong {
+    font-size: 1.9cqw;
+  }
+
+  .rep-mod-row small {
+    margin-top: 0.35cqw;
+    font-size: 1.35cqw;
+  }
+
+  .rep-toggle {
+    width: 4.8cqw;
+    height: 2.55cqw;
+  }
+
+  .rep-toggle::after {
+    top: 0.27cqw;
+    left: 0.28cqw;
+    width: 1.98cqw;
+    height: 1.98cqw;
+  }
+
+  .rep-toggle.is-on::after {
+    right: 0.28cqw;
+    left: auto;
+  }
+
+  .rep-library-toolbar {
+    flex-wrap: wrap;
+    gap: 1.8cqw;
+    margin: 2.4cqw 0 2.2cqw;
+  }
+
+  .rep-search {
+    width: 100%;
+    height: 6cqw;
+    padding: 0 2cqw;
+    border-radius: 1.3cqw;
+    font-size: 1.9cqw;
+  }
+
+  .rep-search .rep-icon {
+    width: 2.2cqw;
+    height: 2.2cqw;
+  }
+
+  .rep-filter {
+    height: 5.9cqw;
+    padding: 0.6cqw;
+    border-radius: 1.25cqw;
+    font-size: 1.75cqw;
+  }
+
+  .rep-filter span {
+    height: 4.7cqw;
+    padding: 0 1.45cqw;
+    border-radius: 0.85cqw;
+  }
+
+  .rep-entry-count {
+    font-size: 1.45cqw;
+  }
+
+  .rep-table {
+    border-radius: 1.5cqw;
+  }
+
+  .rep-table-head,
+  .rep-table-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 2cqw;
+  }
+
+  .rep-table-head {
+    height: 5.8cqw;
+    padding: 0 2.8cqw;
+    font-size: 1.35cqw;
+  }
+
+  .rep-table-row {
+    min-height: 9cqw;
+    padding: 1.35cqw 2.8cqw;
+  }
+
+  .rep-table-head > span:nth-child(2),
+  .rep-table-head > span:nth-child(3),
+  .rep-table-head > span:nth-child(4),
+  .rep-table-row > .rep-table-cell:nth-child(2),
+  .rep-table-row > .rep-table-cell:nth-child(3),
+  .rep-table-row > .rep-table-cell:nth-child(4) {
+    display: none;
+  }
+
+  .rep-table-mod strong {
+    font-size: 2.05cqw;
+  }
+
+  .rep-table-mod small {
+    margin-top: 0.3cqw;
+    font-size: 1.45cqw;
+  }
+}

@@ -40,11 +40,10 @@ The official site lives at [runner.sytronichub.com](https://runner.sytronichub.c
 
 ```powershell
 npm run site:build        # regenerate localized HTML/CSS, OG image, sitemap and CNAME
-npm run site:screenshots  # recapture real app screenshots in all five languages
 npm run site:previews     # recapture localized website preview images
 ```
 
-Localized app screenshots live in `site/assets/screenshots/<language>/`; website preview screenshots live in `docs/site-previews/`. The generated site goes into `site/` and is published to the `gh-pages` branch.
+The homepage app previews are responsive **HTML/CSS recreations** of the real Sytronic Runner UI, localized with the app's own translation dictionary. There are no bitmap app screenshots in the published site. Website preview screenshots live in `docs/site-previews/`. The generated site goes into `site/` and is published to the `gh-pages` branch. SEO metadata includes localized canonical/hreflang links, Open Graph/Twitter cards, SoftwareApplication/WebSite/WebPage JSON-LD, a sitemap with x-default alternates, and robots directives.
 
 
 ### Portable build
