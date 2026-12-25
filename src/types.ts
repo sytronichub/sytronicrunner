@@ -225,6 +225,15 @@ export interface ImportResult {
   added?: Mod[];
 }
 
+export interface AnimeLoaderSuggestion {
+  mode: 'custom' | '3dmigoto';
+  loaderDir: string;
+  loaderPath: string;
+  loaderArgs: string;
+  modsDir: string;
+  label: string;
+}
+
 export interface SytronicBridge {
   bootstrap(): Promise<Bootstrap>;
   onState(callback: (state: Bootstrap) => void): () => void;
@@ -259,6 +268,7 @@ export interface SytronicBridge {
   onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
 
   scanMinecraftVersions(gameDir: string): Promise<MinecraftVersionInfo[]>;
+  detectAnimeLoader(input: { presetId: string; exePath?: string }): Promise<AnimeLoaderSuggestion | null>;
   importMinecraftMods(profileId: string, kind?: 'mod' | 'resourcepack' | 'shader'): Promise<ImportResult>;
   importMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; added?: Mod[] }>;
   exportMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; path?: string; files?: number }>;

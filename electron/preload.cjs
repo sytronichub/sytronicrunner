@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('sytronic', {
 
   launchProfile: (profileId, options) => invoke('launch:profile', profileId, options),
   scanMinecraftVersions: (gameDir) => invoke('minecraft:scan', gameDir),
+  detectAnimeLoader: (input) => invoke('game:detect-anime-loader', input),
   getMinecraftManifest: () => invoke('minecraft:manifest'),
   downloadMinecraftVersion: (input) => invoke('minecraft:download-version', input),
   cancelMinecraftDownload: () => invoke('minecraft:download-cancel'),

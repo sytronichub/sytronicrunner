@@ -36,6 +36,7 @@ import {
   requestDeviceCode,
 } from '../electron/core/minecraft-auth.js';
 import { RunnerService } from '../electron/core/services.js';
+import { detectAnimeLoader } from '../electron/core/anime-detect.js';
 import { WorkspaceStore } from '../electron/core/store.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1201,4 +1202,30 @@ test('Modrinth .mrpack export and import round-trip a profile library', async (t
   assert.equal(imported.added[0].enabled, true);
   assert.equal(imported.added[0].name, 'Pack Test Mod');
   assert.equal(store.state.mods.filter((mod) => mod.profileId === profile.id).length, 2);
+});
+
+test('anime game loader auto-detection finds XXMI Launcher and local 3DMigoto folders', (t) => {
+  const dir = tempDir(t);
+  const xxmiRoot = path.join(dir, 'XXMI Launcher');
+  fs.mkdirSync(path.join(xxmiRoot, 'Resources', 'Bin'), { recursive: true });
+  const xxmiExe = path.join(xxmiRoot, 'Resources', 'Bin', 'XXMI Launcher.exe');
+  fs.writeFileSync(xxmiExe, 'fixture');
+  const xxmi = detectAnimeLoader({ presetId: 'genshin', env: { APPDATA: dir } });
+  assert.equal(xxmi.mode, 'custom');
+  assert.equal(xxmi.loaderPath, xxmiExe);
+  assert.equal(xxmi.loaderArgs, '--nogui --xxmi GIMI');
+  assert.equal(xxmi.modsDir, path.join(xxmiRoot, 'GIMI', 'Mods'));
+
+  const gameDir = path.join(dir, 'Genshin Impact Game');
+  const loaderDir = path.join(gameDir, 'GIMI');
+  fs.mkdirSync(loaderDir, { recursive: true });
+  fs.writeFileSync(path.join(loaderDir, 'd3dx.ini'), '[Loader]\n');
+  fs.writeFileSync(path.join(loaderDir, '3DMigoto Loader.exe'), 'fixture');
+  const exe = path.join(gameDir, 'GenshinImpact.exe');
+  fs.writeFileSync(exe, 'fixture');
+  const local = detectAnimeLoader({ presetId: 'genshin', exePath: exe, env: {} });
+  assert.equal(local.mode, '3dmigoto');
+  assert.equal(local.loaderDir, loaderDir);
+  assert.equal(local.modsDir, path.join(loaderDir, 'Mods'));
+  assert.equal(detectAnimeLoader({ presetId: 'custom', exePath: exe, env: {} }), null);
 });

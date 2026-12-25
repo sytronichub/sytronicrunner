@@ -15,6 +15,7 @@ import {
 } from './core/update-installer.js';
 import { isMinecraftProfile, listMinecraftVersions, requiredJavaMajorForVersion } from './core/minecraft.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
+import { detectAnimeLoader } from './core/anime-detect.js';
 import { downloadJavaRuntime, downloadMinecraftVersion, ensureAuthlibInjector, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 
@@ -454,6 +455,7 @@ function registerIpc() {
   });
 
   handle('minecraft:scan', (gameDir) => listMinecraftVersions(gameDir));
+  handle('game:detect-anime-loader', (input) => detectAnimeLoader(input || {}));
 
   handle('minecraft:manifest', () => fetchMinecraftManifest());
 

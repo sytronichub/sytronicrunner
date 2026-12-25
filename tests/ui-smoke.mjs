@@ -245,6 +245,11 @@ try {
   assert.equal(await modal().locator('.preset-game-icon').count(), 5, 'known games show their bundled icons');
   await page.locator('#game-name').fill('Test World');
   await page.locator('#game-exe').fill(path.join(demoDir, 'Starlit Echo Demo.exe'));
+  await modal().getByRole('button', { name: 'Do not add yet' }).click();
+  assert.equal(await modal().locator('#loader-exe').count(), 0, 'loader executable is hidden when launch method is none');
+  assert.equal(await modal().locator('#loader-dir').count(), 0);
+  assert.equal(await modal().locator('#loader-args').count(), 0);
+  assert.equal(await modal().locator('#mods-dir').count(), 0);
   await modal().getByRole('button', { name: 'XXMI / custom launcher' }).click();
   await page.locator('#loader-exe').fill(path.join(demoDir, 'Starlit Echo Demo.exe'));
   await page.locator('#loader-args').fill('--fixture');

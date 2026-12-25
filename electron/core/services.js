@@ -37,7 +37,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.7', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.8', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -535,7 +535,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.7' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.8' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }

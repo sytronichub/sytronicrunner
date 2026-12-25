@@ -102,6 +102,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [form, setForm] = useState<GameFormState>(() => initialForm(profile));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [detectingLoader, setDetectingLoader] = useState(false);
   const [minecraftVersions, setMinecraftVersions] = useState<MinecraftVersionInfo[]>([]);
   const [minecraftScanError, setMinecraftScanError] = useState<string | null>(null);
   const [scanningMinecraft, setScanningMinecraft] = useState(false);
@@ -299,6 +300,32 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     }));
   };
 
+  const detectLoaderForPreset = async (presetId = form.presetId, exePath = form.exePath, quiet = false) => {
+    if (!['genshin', 'starrail', 'zzz', 'wuwa'].includes(presetId)) return null;
+    setDetectingLoader(true);
+    try {
+      const suggestion = await window.sytronic.detectAnimeLoader({ presetId, exePath });
+      if (suggestion) {
+        setForm((current) => ({
+          ...current,
+          loaderType: suggestion.mode,
+          loaderDir: suggestion.loaderDir || '',
+          loaderPath: suggestion.loaderPath || '',
+          loaderArgs: suggestion.loaderArgs || '',
+          modsDir: suggestion.modsDir || current.modsDir,
+        }));
+        if (!quiet) app.toast(t('game.loaderDetected'), suggestion.label, 'success');
+        return suggestion;
+      }
+      if (!quiet) app.toast(t('game.loaderNotDetected'), t('game.loaderNotDetectedDetail'), 'neutral');
+    } catch (caught) {
+      if (!quiet) app.toast(t('game.loaderNotDetected'), app.cleanError(caught), 'error');
+    } finally {
+      setDetectingLoader(false);
+    }
+    return null;
+  };
+
   const chooseExecutable = async () => {
     const chosen = await window.sytronic.pickExecutable({ title: t('game.executable') });
     if (!chosen) return;
@@ -317,6 +344,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         : {}),
     }));
     if (error) setError(null);
+    if (preset) void detectLoaderForPreset(preset.id, chosen, true);
   };
 
   const chooseLoaderFolder = async () => {
@@ -973,9 +1001,22 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
         </div>
 
         <div className="form-field">
-          <span className="field-label" id="loader-type-label">
-            {t('game.launchMethod')}
-          </span>
+          <div className="field-label-row">
+            <span className="field-label" id="loader-type-label">
+              {t('game.launchMethod')}
+            </span>
+            {['genshin', 'starrail', 'zzz', 'wuwa'].includes(form.presetId) ? (
+              <button
+                id="detect-anime-loader"
+                type="button"
+                className="text-link"
+                disabled={detectingLoader}
+                onClick={() => void detectLoaderForPreset()}
+              >
+                {detectingLoader ? t('game.detectingLoader') : t('game.detectLoader')}
+              </button>
+            ) : null}
+          </div>
           <div className="segmented segmented--wide" role="group" aria-labelledby="loader-type-label">
             <button
               type="button"
@@ -1027,7 +1068,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
             </div>
             <p className="field-help">{t('game.loaderFolderHelp')}</p>
           </div>
-        ) : (
+        ) : form.loaderType === 'custom' ? (
           <>
             <div className="form-field">
               <label className="field-label" htmlFor="loader-exe">
@@ -1093,7 +1134,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
             </div>
             <p className="field-help">{t('game.customHelp')}</p>
           </>
-        )}
+        ) : null}
           </>
         )}
 

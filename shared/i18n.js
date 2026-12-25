@@ -17,6 +17,11 @@ export const LOCALES = {
 };
 
 const en = {
+  'game.detectLoader': "Auto-detect XXMI / 3DMigoto",
+  'game.detectingLoader': "Detecting…",
+  'game.loaderDetected': "Loader configuration detected",
+  'game.loaderNotDetected': "No local XXMI / 3DMigoto loader was detected",
+  'game.loaderNotDetectedDetail': "Choose the loader folder or executable manually, or install XXMI Launcher.",
   'addMods.modpackImportTitle': "Import Modrinth modpack (.mrpack)",
   'addMods.modpackImportBody': "Add mods, resource packs, and shader packs from a .mrpack. Its Minecraft version must match this profile.",
   'addMods.modpackExportTitle': "Export modpack (.mrpack)",
@@ -448,6 +453,11 @@ const en = {
 };
 
 const zhCN = {
+  'game.detectLoader': "自动检测 XXMI / 3DMigoto",
+  'game.detectingLoader': "正在检测…",
+  'game.loaderDetected': "已检测到加载器配置",
+  'game.loaderNotDetected': "未在本机检测到 XXMI / 3DMigoto 加载器",
+  'game.loaderNotDetectedDetail': "请手动选择加载器文件夹或可执行文件，或先安装 XXMI Launcher。",
   'addMods.modpackImportTitle': "导入 Modrinth 整合包（.mrpack）",
   'addMods.modpackImportBody': "从 .mrpack 导入 MOD、材质包和光影包到当前配置；整合包的 Minecraft 版本必须与当前配置匹配。",
   'addMods.modpackExportTitle': "导出整合包（.mrpack）",
@@ -879,6 +889,11 @@ const zhCN = {
 };
 
 const zhTW = {
+  'game.detectLoader': "自動偵測 XXMI / 3DMigoto",
+  'game.detectingLoader': "正在偵測…",
+  'game.loaderDetected': "已偵測到載入器設定",
+  'game.loaderNotDetected': "未在本機偵測到 XXMI / 3DMigoto 載入器",
+  'game.loaderNotDetectedDetail': "請手動選擇載入器資料夾或執行檔，或先安裝 XXMI Launcher。",
   'addMods.modpackImportTitle': "匯入 Modrinth 整合包（.mrpack）",
   'addMods.modpackImportBody': "從 .mrpack 匯入 MOD、資源包和光影包到目前設定；整合包的 Minecraft 版本必須與目前設定相符。",
   'addMods.modpackExportTitle': "匯出整合包（.mrpack）",
@@ -1310,6 +1325,11 @@ const zhTW = {
 };
 
 const ja = {
+  'game.detectLoader': "XXMI / 3DMigoto を自動検出",
+  'game.detectingLoader': "検出中…",
+  'game.loaderDetected': "ローダー設定が見つかりました",
+  'game.loaderNotDetected': "ローカルに XXMI / 3DMigoto ローダーが見つかりません",
+  'game.loaderNotDetectedDetail': "ローダーのフォルダーまたは実行ファイルを手動で選択するか、XXMI Launcher をインストールしてください。",
   'addMods.modpackImportTitle': "Modrinth 整合パックをインポート（.mrpack）",
   'addMods.modpackImportBody': ".mrpack から MOD、リソースパック、シェーダーをこのプロフィールに追加します。Minecraft バージョンが一致する必要があります。",
   'addMods.modpackExportTitle': "整合パックをエクスポート（.mrpack）",
@@ -1741,6 +1761,11 @@ const ja = {
 };
 
 const ko = {
+  'game.detectLoader': "XXMI / 3DMigoto 자동 감지",
+  'game.detectingLoader': "감지 중…",
+  'game.loaderDetected': "로더 구성을 감지했습니다",
+  'game.loaderNotDetected': "로컬에서 XXMI / 3DMigoto 로더를 찾지 못했습니다",
+  'game.loaderNotDetectedDetail': "로더 폴더나 실행 파일을 직접 선택하거나 XXMI Launcher를 설치하세요.",
   'addMods.modpackImportTitle': "Modrinth 모드팩 가져오기(.mrpack)",
   'addMods.modpackImportBody': ".mrpack에서 MOD, 리소스 팩, 셰이더를 이 프로필에 추가합니다. Minecraft 버전이 일치해야 합니다.",
   'addMods.modpackExportTitle': "모드팩 내보내기(.mrpack)",
