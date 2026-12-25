@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { ArrowRight, FileArchive, FolderInput, LoaderCircle, Upload } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, FileArchive, FolderInput, LoaderCircle, Search, Upload } from 'lucide-react';
+import type { ModrinthSearchHit } from '../types';
 import { useApp, type ModalState } from '../app-context';
 import { Modal, Spinner } from './ui';
 
@@ -10,6 +11,7 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
   const { t } = app;
   const profile = app.activeProfile;
   const [busy, setBusy] = useState<'folder' | 'zip' | 'jar' | 'resourcepack' | 'shader' | 'modpack' | null>(null);
+  const [browserOpen, setBrowserOpen] = useState(false);
   if (!profile) return null;
   const isMinecraft = profile.presetId === 'minecraft';
 
@@ -99,7 +101,9 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
       width={510}
       closeDisabled={Boolean(busy)}
     >
-      {isMinecraft ? (
+      {isMinecraft && browserOpen ? (
+        <ModrinthBrowser profile={profile} onClose={onClose} onBack={() => setBrowserOpen(false)} />
+      ) : isMinecraft ? (
         <div className="choice-list">
           <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void importMinecraft('mod')}>
             <span className="choice-icon">
@@ -151,6 +155,16 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
             </span>
             <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
           </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => setBrowserOpen(true)}>
+            <span className="choice-icon">
+              <Search size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.modrinthTitle')}</strong>
+              <span>{t('addMods.modrinthBody')}</span>
+            </span>
+            <span className="choice-tail"><ArrowRight size={16} /></span>
+          </button>
         </div>
       ) : (
         <div className="choice-list">
@@ -179,6 +193,142 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
       )}
       <p className="modal-footnote">{isMinecraft ? t('addMods.minecraftFootnote') : t('addMods.footnote')}</p>
     </Modal>
+  );
+}
+
+function ModrinthBrowser({
+  profile,
+  onClose,
+  onBack,
+}: {
+  profile: { id: string; name: string };
+  onClose: () => void;
+  onBack: () => void;
+}) {
+  const app = useApp();
+  const { t } = app;
+  const [context, setContext] = useState<{ loader: string; gameVersion: string } | null>(null);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<ModrinthSearchHit[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [installing, setInstalling] = useState<string | null>(null);
+  const supported = Boolean(context && ['fabric', 'quilt', 'forge', 'neoforge'].includes(context.loader));
+
+  const load = async (value: string, loader: string, gameVersion: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await window.sytronic.searchModrinth({ query: value, loader, gameVersion, limit: 12 });
+      setResults(response.hits);
+    } catch (caught) {
+      setResults([]);
+      setError(app.cleanError(caught));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const info = await window.sytronic.minecraftModrinthContext(profile.id);
+        if (!active) return;
+        setContext(info);
+        if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader)) return;
+        setLoading(true);
+        const response = await window.sytronic.searchModrinth({ query: '', loader: info.loader, gameVersion: info.gameVersion, limit: 12 });
+        if (active) setResults(response.hits);
+      } catch (caught) {
+        if (active) setError(app.cleanError(caught));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [profile.id]);
+
+  const install = async (hit: ModrinthSearchHit) => {
+    if (installing) return;
+    setInstalling(hit.projectId);
+    try {
+      await window.sytronic.installModrinthMod(profile.id, hit.projectId);
+      app.toast(t('toast.modInstalled'), t('toast.modInstalledDetail', { name: hit.title }), 'success');
+      onClose();
+    } catch (caught) {
+      app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setInstalling(null);
+    }
+  };
+
+  return (
+    <div className="modrinth-browser">
+      <div className="modrinth-toolbar">
+        <button type="button" id="modrinth-back" className="btn btn-secondary btn-compact" onClick={onBack}>
+          {t('addMods.modrinthBack')}
+        </button>
+        {context ? <span className="modrinth-context">{context.loader} · {context.gameVersion}</span> : null}
+      </div>
+      {context && !supported ? (
+        <div className="inline-note">{t('addMods.modrinthNoMods')}</div>
+      ) : (
+        <>
+          <form
+            className="modrinth-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (context) void load(query, context.loader, context.gameVersion);
+            }}
+          >
+            <input
+              id="modrinth-search"
+              className="text-input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('addMods.modrinthSearchPlaceholder')}
+              autoComplete="off"
+              disabled={!context || Boolean(installing)}
+            />
+            <button id="modrinth-search-button" type="submit" className="btn btn-secondary btn-compact" disabled={!context || loading || Boolean(installing)}>
+              {loading ? <Spinner size={14} /> : <Search size={14} />}
+              <span>{t('addMods.modrinthSearch')}</span>
+            </button>
+          </form>
+          {error ? <div className="form-error" role="alert">{error}</div> : null}
+          {loading ? (
+            <div className="inline-note"><Spinner size={16} /><span>{t('addMods.modrinthLoading')}</span></div>
+          ) : results.length === 0 ? (
+            !error ? <p className="field-help">{t('addMods.modrinthEmpty')}</p> : null
+          ) : (
+            <div className="modrinth-results">
+              {results.map((hit) => (
+                <div className="modrinth-result" key={hit.projectId}>
+                  {hit.iconUrl ? <img className="modrinth-icon" src={hit.iconUrl} alt="" loading="lazy" /> : <span className="modrinth-icon modrinth-icon--fallback">{hit.title.slice(0, 1).toUpperCase()}</span>}
+                  <div className="modrinth-copy">
+                    <strong>{hit.title}</strong>
+                    <span className="modrinth-author">{hit.author} · {t('addMods.modrinthDownloads', { count: hit.downloads.toLocaleString() })}</span>
+                    <span className="modrinth-description">{hit.description}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact modrinth-install"
+                    disabled={Boolean(installing)}
+                    onClick={() => void install(hit)}
+                  >
+                    {installing === hit.projectId ? <Spinner size={14} /> : null}
+                    <span>{t('addMods.modrinthInstall')}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

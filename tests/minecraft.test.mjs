@@ -37,6 +37,7 @@ import {
 } from '../electron/core/minecraft-auth.js';
 import { RunnerService } from '../electron/core/services.js';
 import { detectAnimeLoader } from '../electron/core/anime-detect.js';
+import { fetchModrinthProjectFile, searchModrinth } from '../electron/core/modrinth.js';
 import { normalizeWorkspace, WorkspaceStore } from '../electron/core/store.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -780,6 +781,7 @@ test('MOD metadata and validation catch wrong loader families and missing requir
   assert.match(validateMinecraftMods({ profile: fabricProfile, mods: [strictA, oldB] })[0], /requires b >=2\.0\.0.*does not satisfy/);
   const newB = { ...modB, version: '2.1.0' };
   assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [strictA, newB] }), []);
+  assert.match(validateMinecraftMods({ profile: fabricProfile, mods: [newB, { ...newB, id: 'b-duplicate', name: 'Other B', version: '2.2.0' }] })[0], /Conflicting MOD files for b/);
 
   const dependencyJar = Buffer.from(
     zipSync({
@@ -1288,4 +1290,109 @@ test('a mismatched MOD version is replaced by a Modrinth version satisfying the 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('profile icon precedence is custom, then bundled game icon, then executable icon', (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.11' });
+  const iconsDir = path.join(dataDir, 'icons');
+  fs.mkdirSync(iconsDir, { recursive: true });
+  const exePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x65, 0x78, 0x65]);
+  const customPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x63, 0x75, 0x73]);
+  fs.writeFileSync(path.join(iconsDir, 'demo-profile.png'), exePng);
+  let sample = service.workspaceForRenderer().profiles.find((profile) => profile.id === 'demo-profile');
+  assert.equal(sample.iconSource, 'exe');
+  assert.equal(sample.imageDataUrl, `data:image/png;base64,${exePng.toString('base64')}`);
+  const game = service.addProfile({ name: 'Genshin Test', presetId: 'genshin', loaderType: 'none', exePath: path.join(dataDir, 'demo-game', 'Starlit Echo Demo.exe') });
+  fs.writeFileSync(path.join(iconsDir, `${game.id}.png`), exePng);
+  fs.writeFileSync(path.join(iconsDir, `${game.id}-custom.png`), customPng);
+  let snapshot = service.workspaceForRenderer().profiles.find((profile) => profile.id === game.id);
+  assert.equal(snapshot.iconSource, 'custom');
+  assert.equal(snapshot.imageDataUrl, `data:image/png;base64,${customPng.toString('base64')}`);
+  fs.rmSync(path.join(iconsDir, `${game.id}-custom.png`));
+  snapshot = service.workspaceForRenderer().profiles.find((profile) => profile.id === game.id);
+  const bundled = fs.readFileSync(path.join(resourcesDir, 'preset-icons', 'genshin.png'));
+  assert.equal(snapshot.iconSource, 'preset');
+  assert.equal(snapshot.imageDataUrl, `data:image/png;base64,${bundled.toString('base64')}`);
+});
+
+test('Modrinth online search and installation filter by loader and Minecraft version', async (t) => {
+  let searchUrl = '';
+  const searchFetch = async (url) => {
+    searchUrl = decodeURIComponent(String(url));
+    return new Response(JSON.stringify({ total_hits: 1, hits: [{ project_id: 'sodium', slug: 'sodium', title: 'Sodium', description: 'Fast rendering', author: 'jellysquid3', downloads: 12345, icon_url: 'https://cdn.modrinth.com/data/sodium/icon.png', categories: ['fabric'], versions: ['1.20.1'] }] }), { status: 200 });
+  };
+  const searched = await searchModrinth({ query: 'sodium', loader: 'fabric', gameVersion: '1.20.1', fetchImpl: searchFetch });
+  assert.equal(searched.hits.length, 1);
+  assert.equal(searched.hits[0].title, 'Sodium');
+  assert.equal(searched.hits[0].downloads, 12345);
+  assert.match(searchUrl, /categories:fabric/);
+  assert.match(searchUrl, /versions:1\.20\.1/);
+  assert.equal((await searchModrinth({ loader: 'vanilla', gameVersion: '1.20.1', fetchImpl: searchFetch })).hits.length, 0);
+
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, '.minecraft');
+  const loaderId = 'fabric-loader-0.16.0-1.20.1';
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', loaderId), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
+  const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'demo-online-mod', name: 'Online Demo Mod', version: '1.2.0' })) }));
+  const fetchImpl = async (url) => {
+    if (String(url).includes('/project/demo-online/version')) {
+      return new Response(JSON.stringify([{ version_number: '1.2.0', name: 'Demo', project_id: 'demo-online', files: [{ primary: true, filename: 'demo-online.jar', url: 'https://cdn.modrinth.com/data/demo-online/demo-online.jar' }] }]), { status: 200 });
+    }
+    if (url === 'https://cdn.modrinth.com/data/demo-online/demo-online.jar') return new Response(jar, { status: 200 });
+    throw new Error('unexpected Modrinth download URL ' + url);
+  };
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.11' });
+  const profile = service.addProfile({ name: 'Online Mod Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = fetchImpl;
+  try {
+    const installed = await service.installModrinthProject(profile.id, 'demo-online');
+    assert.equal(installed.added.length, 1);
+    const mod = store.state.mods.find((entry) => entry.profileId === profile.id && entry.name === 'Online Demo Mod');
+    assert.ok(mod);
+    assert.equal(mod.enabled, true);
+    assert.ok(store.state.activity.some((entry) => entry.profileId === profile.id && entry.title === 'MOD installed from Modrinth'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const badFile = await fetchModrinthProjectFile({ projectId: 'demo-online', loader: 'forge', gameVersion: '1.20.1', fetchImpl: async () => new Response(JSON.stringify([]), { status: 200 }) });
+  assert.equal(badFile, null);
+});
+
+test('HMCL .zip modpacks import their mods when the Minecraft version and loader match', async (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, '.minecraft');
+  const loaderId = 'fabric-loader-0.16.0-1.20.1';
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', loaderId), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.11' });
+  const profile = service.addProfile({ name: 'HMCL Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
+  const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'hmcl-demo', name: 'HMCL Demo Mod', version: '1.0.0' })) }));
+  const packPath = path.join(dataDir, 'hmcl-pack.zip');
+  fs.writeFileSync(packPath, zipSync({
+    'modpack.json': strToU8(JSON.stringify({ name: 'HMCL Pack', gameVersion: '1.20.1' })),
+    'minecraft/pack.json': strToU8(JSON.stringify({ id: 'HMCL Pack', patches: [{ id: 'game', version: '1.20.1' }, { id: 'fabric', version: '0.16.0' }] })),
+    'minecraft/mods/hmcl-demo.jar': new Uint8Array(jar),
+    'minecraft/config/a.toml': strToU8('a = 1'),
+  }));
+  const imported = await service.importMinecraftModpack(profile.id, packPath);
+  assert.equal(imported.added.length, 1);
+  assert.equal(imported.added[0].enabled, true);
+  assert.equal(imported.added[0].name, 'HMCL Demo Mod');
+  assert.equal(fs.existsSync(path.join(gameDir, 'config', 'a.toml')), false);
+  const mismatch = path.join(dataDir, 'hmcl-mismatch.zip');
+  fs.writeFileSync(mismatch, zipSync({
+    'modpack.json': strToU8(JSON.stringify({ name: 'Wrong Version', gameVersion: '1.19.2' })),
+    'minecraft/mods/x.jar': new Uint8Array(jar),
+  }));
+  await assert.rejects(() => service.importMinecraftModpack(profile.id, mismatch), /targets Minecraft 1\.19\.2/);
 });

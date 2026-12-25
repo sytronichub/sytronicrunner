@@ -13,7 +13,8 @@ import {
   downloadReleaseAsset,
   prepareUpdateInstaller,
 } from './core/update-installer.js';
-import { isMinecraftProfile, listMinecraftVersions, requiredJavaMajorForVersion } from './core/minecraft.js';
+import { isMinecraftProfile, listMinecraftVersions, minecraftLoaderInfo, requiredJavaMajorForVersion } from './core/minecraft.js';
+import { searchModrinth } from './core/modrinth.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
 import { detectAnimeLoader } from './core/anime-detect.js';
 import { downloadJavaRuntime, downloadMinecraftVersion, ensureAuthlibInjector, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
@@ -222,6 +223,56 @@ function removeTemp(file) {
   }
 }
 
+const MAX_CUSTOM_ICON_BYTES = 2 * 1024 * 1024;
+
+function customIconFile(profileId) {
+  return path.join(store.dataDir, 'icons', `${profileId}-custom.png`);
+}
+
+function normalizeCustomIconBytes(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > MAX_CUSTOM_ICON_BYTES || !isPng(bytes)) {
+    throw new Error('The custom icon must be a PNG image up to 2 MB.');
+  }
+  const image = nativeImage.createFromBuffer(bytes);
+  if (image.isEmpty()) throw new Error('That file is not a readable image.');
+  const size = image.getSize();
+  const largest = Math.max(size.width, size.height);
+  const resized = largest > 256
+    ? image.resize({
+        width: Math.max(1, Math.round((size.width * 256) / largest)),
+        height: Math.max(1, Math.round((size.height * 256) / largest)),
+        quality: 'best',
+      })
+    : image;
+  const png = resized.toPNG();
+  if (!isPng(png) || png.length > MAX_CUSTOM_ICON_BYTES) throw new Error('The custom icon could not be converted to PNG.');
+  return png;
+}
+
+async function iconFileToDataUrl(sourcePath) {
+  let image = nativeImage.createFromPath(sourcePath);
+  if (image.isEmpty()) {
+    try {
+      image = nativeImage.createFromBuffer(fs.readFileSync(sourcePath));
+    } catch {
+      image = nativeImage.createEmpty();
+    }
+  }
+  if (image.isEmpty()) throw new Error('That file is not a supported image. Choose a PNG, JPG, WebP, ICO, or BMP image.');
+  const size = image.getSize();
+  const largest = Math.max(size.width, size.height);
+  if (largest > 258) {
+    const scale = 256 / largest;
+    image = image.resize({
+      width: Math.max(1, Math.round(size.width * scale)),
+      height: Math.max(1, Math.round(size.height * scale)),
+      quality: 'best',
+    });
+  }
+  const bytes = normalizeCustomIconBytes(image.toPNG());
+  return `data:image/png;base64,${bytes.toString('base64')}`;
+}
+
 async function prepareIconHelper() {
   try {
     return copyResourceToData(path.join('tools', 'SytronicIconExtractor.exe'), path.join('tools', 'SytronicIconExtractor.exe'));
@@ -399,6 +450,16 @@ function registerIpc() {
     return result.canceled ? null : result.filePaths[0];
   });
 
+  handle('dialog:pick-game-icon', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a game icon',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico', 'bmp'] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return iconFileToDataUrl(result.filePaths[0]);
+  });
+
   handle('dialog:pick-mod-file', async (profileId, kind) => {
     if (kind === 'folder') {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -435,9 +496,9 @@ function registerIpc() {
 
   handle('dialog:import-minecraft-modpack', async (profileId) => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Import Modrinth modpack',
+      title: 'Import Minecraft modpack',
       properties: ['openFile'],
-      filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
+      filters: [{ name: 'Modrinth or HMCL modpack', extensions: ['mrpack', 'zip'] }],
     });
     if (result.canceled || !result.filePaths[0]) return { cancelled: true };
     return service.importMinecraftModpack(profileId, result.filePaths[0]);
@@ -455,6 +516,13 @@ function registerIpc() {
   });
 
   handle('minecraft:scan', (gameDir) => listMinecraftVersions(gameDir));
+  handle('minecraft:modrinth-context', (profileId) => {
+    const profile = service.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Online MODs are only available for Minecraft profiles.');
+    return minecraftLoaderInfo(profile);
+  });
+  handle('minecraft:search-modrinth', (input) => searchModrinth(input || {}));
+  handle('minecraft:install-modrinth', (profileId, projectId) => service.installModrinthProject(profileId, String(projectId || '')));
   handle('game:detect-anime-loader', (input) => detectAnimeLoader(input || {}));
 
   handle('minecraft:manifest', () => fetchMinecraftManifest());
@@ -705,6 +773,24 @@ function registerIpc() {
       service.emitChanged();
     }
     return updated;
+  });
+
+  handle('game:set-icon', (profileId, dataUrl) => {
+    service.profile(profileId);
+    const match = /^data:image\/png;base64,(.+)$/s.exec(String(dataUrl || ''));
+    if (!match) throw new Error('Choose a PNG image for the custom game icon.');
+    const bytes = normalizeCustomIconBytes(Buffer.from(match[1], 'base64'));
+    fs.mkdirSync(path.dirname(customIconFile(profileId)), { recursive: true });
+    fs.writeFileSync(customIconFile(profileId), bytes);
+    service.emitChanged();
+    return true;
+  });
+
+  handle('game:clear-icon', (profileId) => {
+    service.profile(profileId);
+    fs.rmSync(customIconFile(profileId), { force: true });
+    service.emitChanged();
+    return true;
   });
   handle('game:delete', (profileId) => service.removeProfile(profileId));
   handle('game:set-active', (profileId) => service.setActiveProfile(profileId));

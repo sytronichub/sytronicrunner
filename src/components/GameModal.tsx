@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { FolderOpen, LoaderCircle, Trash2 } from 'lucide-react';
+import { FolderOpen, ImagePlus, LoaderCircle, RotateCcw, Trash2 } from 'lucide-react';
 import { useApp } from '../app-context';
 import type {
   GameEdition,
@@ -103,6 +103,9 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [detectingLoader, setDetectingLoader] = useState(false);
+  const [customIcon, setCustomIcon] = useState<string | null>(() => (profile?.iconSource === 'custom' ? profile.imageDataUrl || null : null));
+  const [iconTouched, setIconTouched] = useState(false);
+  const [iconBusy, setIconBusy] = useState(false);
   const [minecraftVersions, setMinecraftVersions] = useState<MinecraftVersionInfo[]>([]);
   const [minecraftScanError, setMinecraftScanError] = useState<string | null>(null);
   const [scanningMinecraft, setScanningMinecraft] = useState(false);
@@ -402,6 +405,29 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     if (error) setError(null);
   };
 
+  const chooseCustomIcon = async () => {
+    if (iconBusy) return;
+    setIconBusy(true);
+    try {
+      const dataUrl = await window.sytronic.pickGameIcon();
+      if (dataUrl) {
+        setCustomIcon(dataUrl);
+        setIconTouched(true);
+        if (error) setError(null);
+      }
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    } finally {
+      setIconBusy(false);
+    }
+  };
+
+  const resetCustomIcon = () => {
+    setCustomIcon(null);
+    setIconTouched(true);
+    if (error) setError(null);
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -449,12 +475,17 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       }
     }
     try {
+      let savedProfile: GameProfile | null = null;
       if (profile) {
-        await window.sytronic.updateGame(profile.id, payload);
+        savedProfile = await window.sytronic.updateGame(profile.id, payload);
         app.toast(t('toast.profileUpdated'), t('toast.profileUpdatedDetail', { name: form.name || profile.name }), 'success');
       } else {
-        await window.sytronic.createGame(payload);
+        savedProfile = await window.sytronic.createGame(payload);
         app.toast(t('toast.profileCreated'), t('toast.profileCreatedDetail', { name: form.name || 'Sytronic Runner' }), 'success');
+      }
+      if (iconTouched && savedProfile) {
+        if (customIcon) await window.sytronic.setGameIcon(savedProfile.id, customIcon);
+        else await window.sytronic.clearGameIcon(savedProfile.id);
       }
       onClose();
     } catch (caught) {
@@ -508,6 +539,9 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
     : '';
   const downloadTargetDir = minecraftTargetDir(downloadRootDir);
   const downloadCancelable = downloading && (!downloadProgress || ['manifest', 'client', 'libraries', 'asset-index', 'assets'].includes(downloadProgress.phase));
+  const presetPreview = presets.find((preset) => preset.id === form.presetId)?.iconDataUrl || null;
+  const defaultIconPreview = presetPreview || profile?.iconDataUrl || null;
+  const shownIconPreview = iconTouched ? customIcon : customIcon || defaultIconPreview;
   const footer = (
     <>
       {profile ? (
@@ -537,6 +571,45 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       closeDisabled={busy}
     >
       <form id="game-form" className="form-stack" onSubmit={handleSubmit} noValidate>
+        {!isSample ? (
+          <div className="game-icon-editor">
+            <div className="game-icon-preview" aria-hidden="true">
+              {shownIconPreview ? (
+                <img src={shownIconPreview} alt="" draggable={false} />
+              ) : (
+                <span>{(form.name || profile?.name || '?').slice(0, 1).toUpperCase()}</span>
+              )}
+            </div>
+            <div className="game-icon-copy">
+              <span className="field-label">{t('game.icon')}</span>
+              <span className="field-help">{t('game.iconHelp')}</span>
+              <div className="game-icon-actions">
+                <button
+                  id="game-icon-pick"
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  disabled={busy || iconBusy}
+                  onClick={() => void chooseCustomIcon()}
+                >
+                  {iconBusy ? <Spinner size={14} /> : <ImagePlus size={14} />}
+                  <span>{t('game.iconPick')}</span>
+                </button>
+                {customIcon ? (
+                  <button
+                    id="game-icon-reset"
+                    type="button"
+                    className="btn btn-secondary btn-compact"
+                    disabled={busy || iconBusy}
+                    onClick={resetCustomIcon}
+                  >
+                    <RotateCcw size={14} />
+                    <span>{t('game.iconReset')}</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
         {isSample ? (
           <div className="inline-note">
             <span className="inline-note-label">{t('game.sampleLabel')}</span>

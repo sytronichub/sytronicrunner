@@ -24,6 +24,7 @@ export interface GameProfile {
   minecraftMemoryMB?: number;
   iconDataUrl?: string | null;
   imageDataUrl?: string | null;
+  iconSource?: 'custom' | 'preset' | 'exe' | 'none';
   isSample?: boolean;
   createdAt: string;
   lastPlayedAt: string | null;
@@ -166,6 +167,25 @@ export interface MinecraftVersionInfo {
   releaseTime: string | null;
 }
 
+export interface ModrinthSearchHit {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  downloads: number;
+  iconUrl: string | null;
+  categories: string[];
+  versions: string[];
+}
+
+export interface ModrinthSearchResult {
+  hits: ModrinthSearchHit[];
+  totalHits: number;
+  loader: string;
+  gameVersion: string;
+}
+
 export interface MinecraftLoginPrompt {
   userCode: string;
   verificationUri: string;
@@ -243,6 +263,9 @@ export interface SytronicBridge {
 
   pickExecutable(options?: { title?: string }): Promise<string | null>;
   pickFolder(options?: { title?: string; defaultPath?: string }): Promise<string | null>;
+  pickGameIcon(): Promise<string | null>;
+  setGameIcon(profileId: string, dataUrl: string): Promise<boolean>;
+  clearGameIcon(profileId: string): Promise<boolean>;
   importMods(profileId: string, kind: 'folder' | 'zip'): Promise<ImportResult>;
 
   createGame(input: Record<string, unknown>): Promise<GameProfile>;
@@ -269,6 +292,9 @@ export interface SytronicBridge {
   onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
 
   scanMinecraftVersions(gameDir: string): Promise<MinecraftVersionInfo[]>;
+  minecraftModrinthContext(profileId: string): Promise<{ loader: string; gameVersion: string }>;
+  searchModrinth(input: { query?: string; loader: string; gameVersion: string; limit?: number; offset?: number }): Promise<ModrinthSearchResult>;
+  installModrinthMod(profileId: string, projectId: string): Promise<{ added: Mod[] }>;
   detectAnimeLoader(input: { presetId: string; exePath?: string }): Promise<AnimeLoaderSuggestion | null>;
   importMinecraftMods(profileId: string, kind?: 'mod' | 'resourcepack' | 'shader'): Promise<ImportResult>;
   importMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; added?: Mod[] }>;

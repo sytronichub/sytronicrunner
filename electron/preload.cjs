@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('sytronic', {
 
   pickExecutable: (options) => invoke('dialog:pick-executable', options),
   pickFolder: (options) => invoke('dialog:pick-folder', options),
+  pickGameIcon: () => invoke('dialog:pick-game-icon'),
+  setGameIcon: (profileId, dataUrl) => invoke('game:set-icon', profileId, dataUrl),
+  clearGameIcon: (profileId) => invoke('game:clear-icon', profileId),
   importMods: (profileId, kind) => invoke('dialog:pick-mod-file', profileId, kind),
 
   createGame: (input) => invoke('game:create', input),
@@ -30,6 +33,9 @@ contextBridge.exposeInMainWorld('sytronic', {
 
   launchProfile: (profileId, options) => invoke('launch:profile', profileId, options),
   scanMinecraftVersions: (gameDir) => invoke('minecraft:scan', gameDir),
+  minecraftModrinthContext: (profileId) => invoke('minecraft:modrinth-context', profileId),
+  searchModrinth: (input) => invoke('minecraft:search-modrinth', input),
+  installModrinthMod: (profileId, projectId) => invoke('minecraft:install-modrinth', profileId, projectId),
   detectAnimeLoader: (input) => invoke('game:detect-anime-loader', input),
   getMinecraftManifest: () => invoke('minecraft:manifest'),
   downloadMinecraftVersion: (input) => invoke('minecraft:download-version', input),

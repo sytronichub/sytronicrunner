@@ -875,6 +875,16 @@ export function minecraftBaseVersion(gameDir, versionId) {
   }
 }
 
+export function minecraftLoaderInfo(profile) {
+  try {
+    const installDir = path.resolve(String(profile.minecraftDir || ''));
+    const loader = detectLoader(profile.minecraftVersion, loadVersion(installDir, profile.minecraftVersion));
+    return { loader, gameVersion: minecraftBaseVersion(profile.minecraftDir, profile.minecraftVersion) };
+  } catch {
+    return { loader: 'vanilla', gameVersion: profile.minecraftVersion || '' };
+  }
+}
+
 export function getMinecraftModDependencyReport({ profile, mods, dataDir }) {
   const report = {
     loader: 'vanilla',
@@ -882,6 +892,7 @@ export function getMinecraftModDependencyReport({ profile, mods, dataDir }) {
     issues: [],
     missing: [],
     mismatched: [],
+    conflicts: [],
   };
   const enabled = (mods || []).filter((mod) => mod.enabled && (mod.minecraftKind || 'mod') === 'mod');
   if (enabled.length === 0) return report;
@@ -913,6 +924,12 @@ export function getMinecraftModDependencyReport({ profile, mods, dataDir }) {
     if (!mod.modId) continue;
     if (!presentById.has(mod.modId)) presentById.set(mod.modId, []);
     presentById.get(mod.modId).push(mod);
+  }
+  for (const [modId, versions] of presentById) {
+    if (versions.length > 1) {
+      report.conflicts.push({ id: modId, mods: versions.map((mod) => `${mod.name || mod.fileName || mod.id} ${mod.version || ''}`.trim()) });
+      report.issues.push(`Conflicting MOD files for ${modId}: ${versions.map((mod) => `${mod.name || mod.fileName || mod.id} ${mod.version || ''}`.trim()).join(', ')}. Keep only one enabled.`);
+    }
   }
   for (const mod of enriched) {
     const declared = Array.isArray(mod.modLoaders) ? mod.modLoaders : [];

@@ -36,7 +36,7 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.10-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.11-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -146,7 +146,13 @@ While a profile is running, its profile and mod controls are locked. Close the g
 - **More MOD dependency self-healing:** when an armed MOD version does not satisfy a required range, the launcher looks up a replacement on Modrinth for the current mod id, loader, Minecraft version and range, arms it, and disarms the unsatisfied old version.
 
 
-- **Visible game windows fix (0.6.10):** game/loader/Java processes now spawn with `windowsHide: false`. Previously Node/Electron set a hidden-window STARTUPINFO flag; XXMI Launcher/3DMigoto children (for example Honkai: Star Rail CN) could run in the background with no game window.
+- **Visible game windows fix (0.6.11):** game/loader/Java processes now spawn with `windowsHide: false`. Previously Node/Electron set a hidden-window STARTUPINFO flag; XXMI Launcher/3DMigoto children (for example Honkai: Star Rail CN) could run in the background with no game window.
+
+
+- **Custom game icons & icon precedence (0.6.11):** create/edit profile shows an icon editor. Priority is **custom icon → bundled icon for a known game → icon read from the game executable → generated tile**. Custom icons accept PNG/JPG/WebP/ICO/BMP, are resized to at most 256px and stored as PNG under `icons/<profileId>-custom.png`; **Use default icon** removes the custom override. Extract-on-startup still fills missing exe icons for non-Minecraft profiles.
+- **Online MOD browser (0.6.11):** Minecraft → Add mods → **Browse Modrinth online** lets you search Modrinth filtered by the current Minecraft base version and mod loader and install the newest compatible file directly into the current profile, enabling it and recording a profile-scoped activity. Available for Fabric/Quilt/Forge/NeoForge profiles; vanilla/OptiFine/LiteLoader show an explanatory note.
+- **HMCL .zip modpack import (0.6.11):** Import modpack now accepts HMCL `.zip` archives (`modpack.json` + `minecraft/`), checks Minecraft version and loader patch against the active profile, then imports `minecraft/mods`, `resourcepacks`, and `shaderpacks` files. Other HMCL files such as configs are not copied. CurseForge manifests are not supported yet.
+- **Duplicate MOD conflict detection (0.6.11):** enabling multiple files that declare the same MOD ID now blocks launch with a clear conflicting-files list; disarm all but one.
 
 ## Clean launch
 
@@ -180,7 +186,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.10` matches the `v0.6.10` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.11` matches the `v0.6.11` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -291,7 +297,7 @@ tests/
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
-  minecraft.test.mjs      27 Minecraft auth-chain/multi-account/authlib/launch-argument/JAR/pack staging/online-downloader/Fabric/LiteLoader/Java-download/isolation/MOD-validation tests
+  minecraft.test.mjs      30 Minecraft auth-chain/multi-account/authlib/launch-argument/JAR/pack staging/online-downloader/Fabric/LiteLoader/Java-download/isolation/MOD-validation tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages

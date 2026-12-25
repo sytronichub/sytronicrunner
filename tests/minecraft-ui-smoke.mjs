@@ -154,7 +154,7 @@ try {
   await page.waitForSelector('.page--library');
   await page.getByRole('button', { name: 'Add mods' }).click();
   await modal().waitFor({ state: 'visible' });
-  assert.equal(await modal().locator('.choice-card').count(), 5);
+  assert.equal(await modal().locator('.choice-card').count(), 6);
   assert.match(await modal().innerText(), /Add \.jar mods/);
   assert.match(await modal().innerText(), /Add resource packs/);
   assert.match(await modal().innerText(), /Add shader packs/);

@@ -1035,6 +1035,57 @@ code {
   user-select: none;
 }
 
+.game-icon-editor {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.game-icon-preview {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.game-icon-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.game-icon-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.game-icon-copy .field-help {
+  margin: 0;
+}
+
+.game-icon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+
 .launch-art-label {
   position: absolute;
   left: 12px;
@@ -3484,3 +3535,18 @@ code {
     scroll-behavior: auto !important;
   }
 }
+
+.modrinth-browser { display: flex; flex-direction: column; gap: 12px; min-height: 280px; }
+.modrinth-toolbar { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.modrinth-context { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+.modrinth-search { display: flex; gap: 8px; align-items: center; }
+.modrinth-search .text-input { flex: 1; min-width: 0; }
+.modrinth-results { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+.modrinth-result { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.modrinth-icon { width: 42px; height: 42px; border-radius: 9px; flex: none; object-fit: cover; background: #fff; }
+.modrinth-icon--fallback { display: grid; place-items: center; color: var(--muted); font-weight: 700; font-size: 18px; border: 1px solid var(--line); }
+.modrinth-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.modrinth-copy strong { font-size: 13px; color: var(--ink); }
+.modrinth-author { font-size: 11px; color: var(--muted); }
+.modrinth-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.modrinth-install { flex: none; }

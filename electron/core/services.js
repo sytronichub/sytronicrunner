@@ -20,6 +20,7 @@ import {
   getMinecraftModDependencyReport,
   isMinecraftProfile,
   minecraftBaseVersion,
+  minecraftLoaderInfo,
   parseMinecraftModMetadata,
   parseMinecraftResourcePackMetadata,
   readMinecraftDeployment,
@@ -27,6 +28,7 @@ import {
   validateMinecraftMods,
 } from './minecraft.js';
 import { downloadModrinthDependency, versionSatisfies } from './minecraft-dependencies.js';
+import { fetchModrinthProjectFile } from './modrinth.js';
 import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
 import {
   clampText,
@@ -37,7 +39,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.10', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.11', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -85,7 +87,16 @@ export class RunnerService extends EventEmitter {
   workspaceForRenderer() {
     const workspace = this.store.publicState();
     for (const profile of workspace.profiles) {
+      let customIcon = null;
       let exeIcon = null;
+      try {
+        const bytes = fs.readFileSync(path.join(this.dataDir, 'icons', `${profile.id}-custom.png`));
+        if (bytes.length <= 2 * 1024 * 1024) {
+          customIcon = `data:image/png;base64,${bytes.toString('base64')}`;
+        }
+      } catch {
+        // No custom icon was configured.
+      }
       try {
         const bytes = fs.readFileSync(path.join(this.dataDir, 'icons', `${profile.id}.png`));
         if (bytes.length <= 512 * 1024) {
@@ -95,10 +106,11 @@ export class RunnerService extends EventEmitter {
         // No executable icon is available.
       }
       if (exeIcon) profile.iconDataUrl = exeIcon;
-      // Prefer a bundled image for a known game; otherwise use the icon read
-      // from the executable the user selected. The renderer keeps its original
-      // geometric tile as a final fallback.
-      profile.imageDataUrl = this.presetIcons.get(profile.presetId) || exeIcon || null;
+      // Custom icon > bundled icon for a known game > icon read from the
+      // selected executable > renderer's geometric tile.
+      const presetIcon = this.presetIcons.get(profile.presetId) || null;
+      profile.imageDataUrl = customIcon || presetIcon || exeIcon || null;
+      profile.iconSource = customIcon ? 'custom' : presetIcon ? 'preset' : exeIcon ? 'exe' : 'none';
     }
     return workspace;
   }
@@ -182,6 +194,7 @@ export class RunnerService extends EventEmitter {
     fs.rmSync(path.join(this.dataDir, 'library', profileId), { recursive: true, force: true });
     fs.rmSync(path.join(this.dataDir, 'deploy', `${profileId}.json`), { force: true });
     fs.rmSync(path.join(this.dataDir, 'icons', `${profileId}.png`), { force: true });
+    fs.rmSync(path.join(this.dataDir, 'icons', `${profileId}-custom.png`), { force: true });
     this.store.state.profiles = this.store.state.profiles.filter((item) => item.id !== profileId);
     if (this.store.state.activeProfileId === profileId) {
       this.store.state.activeProfileId = this.store.state.profiles[0]?.id || null;
@@ -497,39 +510,72 @@ export class RunnerService extends EventEmitter {
 
   modpackKind(filePath) {
     const normalized = String(filePath || '').replace(/\\/g, '/');
-    if (/^(?:overrides\/)?mods\//.test(normalized)) return 'mod';
-    if (/^(?:overrides\/)?resourcepacks\//.test(normalized)) return 'resourcepack';
-    if (/^(?:overrides\/)?shaderpacks\//.test(normalized)) return 'shader';
+    if (/^(?:(?:overrides|minecraft)\/)?mods\//.test(normalized)) return 'mod';
+    if (/^(?:(?:overrides|minecraft)\/)?resourcepacks\//.test(normalized)) return 'resourcepack';
+    if (/^(?:(?:overrides|minecraft)\/)?shaderpacks\//.test(normalized)) return 'shader';
     return null;
   }
 
   async importMinecraftModpack(profileId, sourcePath) {
     const profile = this.profile(profileId);
-    if (!isMinecraftProfile(profile)) throw new Error('Modrinth modpacks can only be imported into a Minecraft profile.');
+    if (!isMinecraftProfile(profile)) throw new Error('Modpacks can only be imported into a Minecraft profile.');
     this.ensureNotRunning(profileId);
-    if (path.extname(String(sourcePath || '')).toLowerCase() !== '.mrpack') throw new Error('Choose a Modrinth .mrpack file.');
+    const extension = path.extname(String(sourcePath || '')).toLowerCase();
+    if (!['.mrpack', '.zip'].includes(extension)) throw new Error('Choose a Modrinth .mrpack or HMCL .zip modpack.');
     let archive;
     try {
       archive = unzipSync(new Uint8Array(fs.readFileSync(sourcePath)));
     } catch {
-      throw new Error('The selected .mrpack file could not be read.');
+      throw new Error('The selected modpack archive could not be read.');
     }
-    if (!archive['modrinth.index.json']) throw new Error('This .mrpack does not contain modrinth.index.json.');
-    let index;
-    try {
-      index = JSON.parse(Buffer.from(archive['modrinth.index.json']).toString('utf8'));
-    } catch {
-      throw new Error('The modpack index could not be read.');
-    }
-    if (index?.game && index.game !== 'minecraft') throw new Error('This modpack is not a Minecraft modpack.');
     const baseVersion = minecraftBaseVersion(profile.minecraftDir, profile.minecraftVersion);
-    const targetVersion = index?.dependencies?.minecraft;
-    if (targetVersion && String(targetVersion) !== String(baseVersion)) {
-      throw new Error(`This modpack targets Minecraft ${targetVersion}, but the selected profile uses ${baseVersion}.`);
+    let index = null;
+    if (archive['modrinth.index.json']) {
+      try {
+        index = JSON.parse(Buffer.from(archive['modrinth.index.json']).toString('utf8'));
+      } catch {
+        throw new Error('The modpack index could not be read.');
+      }
+      if (index?.game && index.game !== 'minecraft') throw new Error('This modpack is not a Minecraft modpack.');
+      const targetVersion = index?.dependencies?.minecraft;
+      if (targetVersion && String(targetVersion) !== String(baseVersion)) {
+        throw new Error(`This modpack targets Minecraft ${targetVersion}, but the selected profile uses ${baseVersion}.`);
+      }
+    } else if (archive['modpack.json']) {
+      let manifest;
+      let packJson = null;
+      try {
+        manifest = JSON.parse(Buffer.from(archive['modpack.json']).toString('utf8'));
+        if (archive['minecraft/pack.json']) {
+          packJson = JSON.parse(Buffer.from(archive['minecraft/pack.json']).toString('utf8'));
+        }
+      } catch {
+        throw new Error('This HMCL modpack metadata could not be read.');
+      }
+      const patches = Array.isArray(packJson?.patches) ? packJson.patches : [];
+      const targetVersion =
+        manifest?.gameVersion ||
+        patches.find((patch) => String(patch?.id || '').toLowerCase() === 'game')?.version ||
+        packJson?.inheritsFrom ||
+        packJson?.clientVersion ||
+        null;
+      if (targetVersion && String(targetVersion) !== String(baseVersion)) {
+        throw new Error(`This HMCL modpack targets Minecraft ${targetVersion}, but the selected profile uses ${baseVersion}.`);
+      }
+      const loaderPatch = patches.find((patch) => ['fabric', 'quilt', 'forge', 'neoforge'].includes(String(patch?.id || '').toLowerCase()));
+      if (loaderPatch) {
+        const expected = String(loaderPatch.id).toLowerCase();
+        const info = minecraftLoaderInfo(profile);
+        if (info.loader !== expected) {
+          throw new Error(`This HMCL modpack uses ${expected}, but the selected profile uses ${info.loader}. Choose a profile with a matching mod loader.`);
+        }
+      }
+    } else {
+      throw new Error('This archive is neither a Modrinth .mrpack nor an HMCL modpack (modpack.json missing).');
     }
     const units = [];
     for (const [name, bytes] of Object.entries(archive)) {
-      if (name === 'modrinth.index.json' || name.endsWith('/')) continue;
+      if (['modrinth.index.json', 'modpack.json', 'minecraft/pack.json', 'mcbbs.packmeta'].includes(name) || name.endsWith('/')) continue;
       const kind = this.modpackKind(name);
       if (kind) units.push({ kind, fileName: path.basename(name), bytes: Buffer.from(bytes) });
     }
@@ -540,7 +586,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.10' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.11' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }
@@ -571,6 +617,49 @@ export class RunnerService extends EventEmitter {
     this.store.save();
     this.emitChanged();
     return { added };
+  }
+
+  async installModrinthProject(profileId, projectId) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Online MODs can only be installed into a Minecraft profile.');
+    this.ensureNotRunning(profileId);
+    const info = minecraftLoaderInfo(profile);
+    if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader)) {
+      throw new Error('Online MOD search needs a Fabric, Quilt, Forge, or NeoForge profile. Choose a MOD base first.');
+    }
+    const file = await fetchModrinthProjectFile({
+      projectId: String(projectId || ''),
+      loader: info.loader,
+      gameVersion: info.gameVersion,
+    });
+    if (!file) throw new Error('No Modrinth file is compatible with this profile’s Minecraft version and loader.');
+    const tempDir = path.join(this.dataDir, 'modrinth-temp');
+    const tempFile = path.join(tempDir, path.basename(file.filename));
+    fs.mkdirSync(tempDir, { recursive: true });
+    fs.writeFileSync(tempFile, file.bytes);
+    try {
+      const imported = this.importMinecraftMods(profileId, [tempFile], 'mod');
+      const added = imported.added[0];
+      if (added) {
+        added.enabled = true;
+        this.store.save();
+        this.store.log(
+          'mod',
+          'MOD installed from Modrinth',
+          `${added.name} · ${file.versionNumber || 'latest'} · ${profile.name}`,
+          profileId,
+        );
+        this.emitChanged();
+      }
+      return { added: imported.added };
+    } finally {
+      fs.rmSync(tempFile, { force: true });
+      try {
+        fs.rmdirSync(tempDir);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   exportMinecraftModpack(profileId, destination) {
