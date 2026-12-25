@@ -37,7 +37,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.9', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.10', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -472,7 +472,12 @@ export class RunnerService extends EventEmitter {
     try {
       child = spawn(command, args, {
         cwd,
-        windowsHide: true,
+        // GUI launchers and games inherit Windows STARTUPINFO from spawn.
+        // windowsHide:true sets SW_HIDE here and can make the game's first
+        // window invisible even though the process is running. Never hide the
+        // launched game/loader/Java process; only background helpers should be
+        // hidden.
+        windowsHide: false,
         stdio: 'ignore',
         shell: false,
         detached: false,
@@ -535,7 +540,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.9' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.10' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }
