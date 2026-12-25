@@ -1,0 +1,150 @@
+import path from 'node:path';
+import { makeId, readJson, writeJsonAtomic } from './util.js';
+
+const MAX_SESSION_SECONDS = 7 * 24 * 60 * 60;
+
+function emptyState() {
+  return { version: 1, games: {}, pending: [], active: {} };
+}
+
+function clampDuration(seconds) {
+  return Math.min(MAX_SESSION_SECONDS, Math.max(1, Math.round(Number(seconds) || 1)));
+}
+
+/**
+ * Local-first playtime tracking. It never needs a Sytronic account: sessions
+ * are recorded on this PC and queued for the optional cloud sync.
+ */
+export class PlaytimeTracker {
+  constructor({ dataDir }) {
+    this.file = path.join(dataDir, 'playtime.json');
+    this.state = emptyState();
+  }
+
+  load() {
+    const stored = readJson(this.file, null);
+    if (!stored || typeof stored !== 'object') return this;
+    this.state = emptyState();
+    if (stored.games && typeof stored.games === 'object') {
+      for (const [profileId, game] of Object.entries(stored.games)) {
+        const totalSeconds = Number(game?.totalSeconds);
+        if (!profileId || !Number.isFinite(totalSeconds) || totalSeconds <= 0) continue;
+        this.state.games[profileId] = {
+          gameName: String(game.gameName || 'Game').slice(0, 80),
+          totalSeconds: Math.round(totalSeconds),
+        };
+      }
+    }
+    if (Array.isArray(stored.pending)) {
+      this.state.pending = stored.pending
+        .filter((item) => item && typeof item.id === 'string' && typeof item.profileId === 'string')
+        .map((item) => ({
+          id: String(item.id),
+          profileId: String(item.profileId),
+          gameName: String(item.gameName || 'Game').slice(0, 80),
+          startedAt: String(item.startedAt || new Date().toISOString()),
+          endedAt: String(item.endedAt || new Date().toISOString()),
+          durationSeconds: clampDuration(item.durationSeconds),
+        }));
+    }
+    if (stored.active && typeof stored.active === 'object') {
+      // A previous run may have closed or crashed before the game exit event.
+      // Only the last heartbeat is known, so finalize there rather than
+      // inventing extra hours.
+      for (const [profileId, active] of Object.entries(stored.active)) {
+        if (!active || typeof active.sessionId !== 'string' || typeof active.startedAt !== 'string') continue;
+        const started = Date.parse(active.startedAt);
+        const seen = Date.parse(active.lastSeenAt || active.startedAt);
+        if (!Number.isFinite(started)) continue;
+        const ended = Number.isFinite(seen) && seen >= started ? seen : started;
+        const durationSeconds = clampDuration((ended - started) / 1000);
+        this.complete(profileId, active.sessionId, active.gameName || 'Game', new Date(started).toISOString(), new Date(ended).toISOString(), durationSeconds, false);
+      }
+      this.state.active = {};
+      this.save();
+    }
+    return this;
+  }
+
+  save() {
+    writeJsonAtomic(this.file, this.state);
+  }
+
+  complete(profileId, sessionId, gameName, startedAt, endedAt, durationSeconds, persist = true) {
+    const game = this.state.games[profileId] || { gameName, totalSeconds: 0 };
+    game.gameName = String(gameName || game.gameName || 'Game').slice(0, 80);
+    game.totalSeconds += durationSeconds;
+    this.state.games[profileId] = game;
+    this.state.pending.push({ id: sessionId, profileId, gameName: game.gameName, startedAt, endedAt, durationSeconds });
+    if (persist) this.save();
+  }
+
+  start(profile) {
+    if (!profile?.id || this.state.active[profile.id]) return;
+    const now = new Date().toISOString();
+    this.state.active[profile.id] = {
+      sessionId: makeId('play'),
+      profileId: profile.id,
+      gameName: String(profile.name || 'Game').slice(0, 80),
+      startedAt: now,
+      lastSeenAt: now,
+    };
+    if (this.state.games[profile.id]) this.state.games[profile.id].gameName = String(profile.name || 'Game').slice(0, 80);
+    this.save();
+  }
+
+  finish(profileId, endedAt = Date.now()) {
+    const active = this.state.active[profileId];
+    if (!active) return null;
+    delete this.state.active[profileId];
+    const started = Date.parse(active.startedAt);
+    const ended = Number.isFinite(started) ? Math.max(started, endedAt) : endedAt;
+    const durationSeconds = clampDuration((ended - started) / 1000);
+    this.complete(
+      profileId,
+      active.sessionId,
+      active.gameName,
+      new Date(started).toISOString(),
+      new Date(ended).toISOString(),
+      durationSeconds,
+    );
+    return { id: active.sessionId, profileId, durationSeconds };
+  }
+
+  heartbeat() {
+    if (!Object.keys(this.state.active).length) return;
+    const now = new Date().toISOString();
+    for (const active of Object.values(this.state.active)) active.lastSeenAt = now;
+    this.save();
+  }
+
+  takePending(limit = 50) {
+    return this.state.pending.slice(0, Math.max(1, limit)).map((item) => ({ ...item }));
+  }
+
+  markSynced(ids) {
+    if (!ids.length) return;
+    const remove = new Set(ids);
+    this.state.pending = this.state.pending.filter((item) => !remove.has(item.id));
+    this.save();
+  }
+
+  getPublicState() {
+    const games = Object.entries(this.state.games).map(([profileId, game]) => ({
+      profileId,
+      gameName: game.gameName,
+      totalSeconds: game.totalSeconds,
+    }));
+    return {
+      totalSeconds: games.reduce((sum, game) => sum + game.totalSeconds, 0),
+      games,
+      active: Object.values(this.state.active).map(({ profileId, gameName, startedAt, lastSeenAt }) => ({
+        profileId,
+        gameName,
+        startedAt,
+        lastSeenAt,
+      })),
+      pendingCount: this.state.pending.length,
+    };
+  }
+}

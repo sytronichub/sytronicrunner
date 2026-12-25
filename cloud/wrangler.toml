@@ -1,0 +1,20 @@
+name = "sytronic-runner-api"
+main = "src/index.js"
+compatibility_date = "2026-12-25"
+workers_dev = true
+
+routes = [
+  { pattern = "sytronic-cloud.sytronichub.com", custom_domain = true },
+  { pattern = "runner-api.sytronichub.com", custom_domain = true },
+  { pattern = "api.runner.sytronichub.com", custom_domain = true }
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sytronic-runner"
+database_id = "90fa8697-56f3-47a1-b31d-29cd4cf19893"
+migrations_dir = "migrations"
+
+[vars]
+MICROSOFT_CLIENT_ID = "a943663f-425f-4df0-9e96-27a02e5267d1"
+SESSION_DAYS = "30"

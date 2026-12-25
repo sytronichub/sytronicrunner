@@ -11,6 +11,7 @@ import { cleanError } from './lib/errors';
 import { ActivityPage } from './pages/ActivityPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { MinecraftProfilePage } from './pages/MinecraftProfilePage';
+import { CloudPage } from './pages/CloudPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import type { Bootstrap, Mod, Page } from './types';
@@ -199,6 +200,9 @@ export default function App() {
       break;
     case 'minecraftProfile':
       pageContent = <MinecraftProfilePage />;
+      break;
+    case 'cloud':
+      pageContent = <CloudPage />;
       break;
     default:
       pageContent = <OverviewPage />;

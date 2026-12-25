@@ -1,0 +1,246 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { writeJsonAtomic } from './util.js';
+import { MICROSOFT_CLIENT_ID } from './minecraft-auth.js';
+
+const SESSION_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+const CLOUD_SCOPE = 'openid profile email';
+const DEFAULT_API_BASE = 'https://sytronic-cloud.sytronichub.com';
+
+function tenantBase() {
+  const tenant = String(process.env.SYTRONIC_MICROSOFT_TENANT || 'common').trim() || 'common';
+  return `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0`;
+}
+
+async function readJsonResponse(response) {
+  try {
+    return await response.json();
+  } catch {
+    return {};
+  }
+}
+
+async function postForm(fetchImpl, url, values) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'Sytronic-Runner',
+      },
+      body: new URLSearchParams(values).toString(),
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch {
+    throw new Error('Could not reach Microsoft sign-in. Check your internet connection.');
+  }
+  return { ok: response.ok, status: response.status, data: await readJsonResponse(response) };
+}
+
+/**
+ * Optional Sytronic Cloud identity. Signing in here is separate from the
+ * Minecraft account: local play and local profiles work without it.
+ */
+export class CloudAccountManager {
+  constructor({
+    dataDir,
+    safeStorage = null,
+    fetchImpl = globalThis.fetch,
+    apiBase = process.env.SYTRONIC_CLOUD_API_URL || DEFAULT_API_BASE,
+  }) {
+    this.dataDir = dataDir;
+    this.file = path.join(dataDir, 'cloud-account.json');
+    this.safeStorage = safeStorage;
+    this.fetchImpl = fetchImpl;
+    this.apiBase = String(apiBase || DEFAULT_API_BASE).replace(/\/+$/, '');
+    this.state = null;
+    this.pending = null;
+    this.onChange = null;
+  }
+
+  load() {
+    if (!this.safeStorage?.isEncryptionAvailable?.() || !fs.existsSync(this.file)) return this;
+    try {
+      const stored = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (!stored?.data || !stored?.encrypted) return this;
+      const decrypted = JSON.parse(this.safeStorage.decryptString(Buffer.from(stored.data, 'base64')));
+      if (!decrypted?.token || !decrypted?.user?.id) return this;
+      if (Date.parse(decrypted.expiresAt) <= Date.now()) {
+        fs.rmSync(this.file, { force: true });
+        return this;
+      }
+      this.state = decrypted;
+    } catch {
+      this.state = null;
+    }
+    return this;
+  }
+
+  save() {
+    if (!this.state) return;
+    if (!this.safeStorage?.isEncryptionAvailable?.()) return;
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const encrypted = this.safeStorage.encryptString(JSON.stringify(this.state)).toString('base64');
+      writeJsonAtomic(this.file, { encrypted: true, data: encrypted });
+    } catch {
+      /* The in-memory session still works for this run. */
+    }
+  }
+
+  changed() {
+    this.onChange?.();
+  }
+
+  clearState() {
+    this.state = null;
+    try {
+      fs.rmSync(this.file, { force: true });
+    } catch {
+      /* ignore an already-removed session file */
+    }
+    this.changed();
+  }
+
+  getPublicState() {
+    return {
+      signedIn: Boolean(this.state),
+      user: this.state?.user || null,
+      expiresAt: this.state?.expiresAt || null,
+    };
+  }
+
+  getVerificationUri() {
+    return this.pending?.verificationUri || 'https://login.microsoft.com/device';
+  }
+
+  async startLogin() {
+    if (this.pending) throw new Error('A Sytronic Cloud sign-in is already in progress.');
+    const result = await postForm(this.fetchImpl, `${tenantBase()}/devicecode`, {
+      client_id: MICROSOFT_CLIENT_ID,
+      scope: CLOUD_SCOPE,
+    });
+    if (!result.ok || !result.data?.device_code || !result.data?.user_code) {
+      throw new Error(result.data?.error_description || 'Sytronic Cloud sign-in could not be started.');
+    }
+    this.pending = {
+      deviceCode: String(result.data.device_code),
+      userCode: String(result.data.user_code),
+      verificationUri: String(result.data.verification_uri || 'https://login.microsoft.com/device'),
+      interval: Math.max(1, Number(result.data.interval) || 5),
+      expiresIn: Math.max(60, Number(result.data.expires_in) || 900),
+    };
+    return {
+      userCode: this.pending.userCode,
+      verificationUri: this.pending.verificationUri,
+      interval: this.pending.interval,
+      expiresIn: this.pending.expiresIn,
+    };
+  }
+
+  async pollLogin() {
+    const pending = this.pending;
+    if (!pending) throw new Error('Start Sytronic Cloud sign-in first.');
+    const result = await postForm(this.fetchImpl, `${tenantBase()}/token`, {
+      grant_type: SESSION_GRANT,
+      client_id: MICROSOFT_CLIENT_ID,
+      device_code: pending.deviceCode,
+    });
+    const error = String(result.data?.error || '');
+    if (error === 'authorization_pending') return { status: 'pending' };
+    if (error === 'slow_down') return { status: 'slow_down' };
+    if (error === 'expired_token') {
+      this.pending = null;
+      return { status: 'expired' };
+    }
+    if (error === 'authorization_declined' || error === 'access_denied') {
+      this.pending = null;
+      return { status: 'declined' };
+    }
+    if (!result.ok || !result.data?.id_token) {
+      throw new Error(result.data?.error_description || error || `Microsoft sign-in failed (${result.status}).`);
+    }
+    this.pending = null;
+    const session = await this.request('/api/auth/microsoft', {
+      method: 'POST',
+      body: { idToken: result.data.id_token },
+      auth: false,
+    });
+    if (!session?.token || !session?.user?.id) throw new Error('Sytronic Cloud did not return a session.');
+    this.state = { token: session.token, expiresAt: session.expiresAt, user: session.user };
+    this.save();
+    this.changed();
+    return { status: 'success', account: session.user };
+  }
+
+  cancelLogin() {
+    this.pending = null;
+  }
+
+  async request(pathname, { method = 'GET', body = undefined, auth = true } = {}) {
+    if (auth && !this.state?.token) throw new Error('Sign in to Sytronic Cloud first.');
+    const headers = { Accept: 'application/json', 'User-Agent': 'Sytronic-Runner' };
+    if (auth) headers.Authorization = `Bearer ${this.state.token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    let response;
+    try {
+      response = await this.fetchImpl(`${this.apiBase}${pathname}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(25_000),
+      });
+    } catch {
+      throw new Error('Could not reach Sytronic Cloud. Check your internet connection.');
+    }
+    const data = await readJsonResponse(response);
+    if (response.status === 401 && auth) {
+      this.clearState();
+      throw new Error(data?.error || 'Your Sytronic Cloud session has expired. Sign in again.');
+    }
+    if (!response.ok) throw new Error(data?.error || `Sytronic Cloud request failed (${response.status}).`);
+    return data;
+  }
+
+  async logout() {
+    if (this.state) {
+      try {
+        await this.request('/api/auth/logout', { method: 'POST' });
+      } catch {
+        /* Local sign-out still removes the session from this device. */
+      }
+    }
+    this.clearState();
+  }
+
+  async getOverview() {
+    return this.request('/api/me');
+  }
+
+  async syncPlaySessions(sessions) {
+    return this.request('/api/play-sessions', { method: 'POST', body: { sessions } });
+  }
+
+  async createBackup(name, payload) {
+    const result = await this.request('/api/backups', { method: 'POST', body: { name, payload } });
+    return result.backup;
+  }
+
+  async getBackup(id) {
+    const result = await this.request(`/api/backups/${encodeURIComponent(id)}`);
+    return result.backup;
+  }
+
+  async deleteBackup(id) {
+    await this.request(`/api/backups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    return true;
+  }
+
+  async deleteAccount() {
+    await this.request('/api/account', { method: 'DELETE' });
+    this.clearState();
+    return true;
+  }
+}

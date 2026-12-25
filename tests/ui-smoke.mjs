@@ -114,7 +114,7 @@ try {
   await nav('Activity').click();
   await page.waitForSelector('.page--activity');
   await screenshot('ui-activity.png');
-  await page.locator('.sidebar-footer .nav-item:not(.feedback-link)').click();
+  await page.locator('.sidebar-footer .settings-link').click();
   await page.waitForSelector('.page--settings');
   const settingsText = await page.locator('.page--settings').innerText();
   const updatesText = await page.locator('.updates-panel').innerText();
@@ -319,6 +319,17 @@ try {
   const afterBatch = await page.evaluate(() => window.sytronic.bootstrap());
   assert.equal(afterBatch.workspace.profiles.length, 1);
   assert.equal(afterBatch.workspace.profiles[0].name, 'Starlit Echo');
+
+  // 6c. Cloud remains optional; local playtime is recorded without signing in.
+  await page.locator('.sidebar-footer .cloud-link').click();
+  await page.waitForSelector('.page--cloud');
+  assert.match(await page.locator('.page--cloud').innerText(), /Cloud & backup/);
+  assert.equal(await page.getByRole('button', { name: 'Sign in with Microsoft' }).count(), 1);
+  assert.equal(await page.locator('.cloud-playtime-card').count(), 1);
+  const cloudState = await page.evaluate(() => window.sytronic.bootstrap());
+  assert.equal(cloudState.runtime.cloud.signedIn, false);
+  assert.ok(cloudState.runtime.playtime.totalSeconds > 0, 'local playtime should be recorded while signed out');
+  assert.match(await page.locator('.cloud-playtime-card').innerText(), /Local total/i);
 
   // 7. The persisted workspace is version 5 and contains no download/feed state.
   const workspace = JSON.parse(fs.readFileSync(path.join(dataDir, 'workspace.json'), 'utf8'));

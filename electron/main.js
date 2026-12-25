@@ -16,6 +16,8 @@ import {
 import { isMinecraftProfile, listMinecraftVersions, minecraftBaseVersion, minecraftGameDirectory, minecraftLoaderInfo, requiredJavaMajorForVersion } from './core/minecraft.js';
 import { searchModrinth } from './core/modrinth.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
+import { CloudAccountManager } from './core/cloud-account.js';
+import { PlaytimeTracker } from './core/playtime.js';
 import { detectAnimeLoader } from './core/anime-detect.js';
 import { downloadJavaRuntime, downloadMinecraftVersion, ensureAuthlibInjector, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
@@ -74,6 +76,10 @@ let helperPath = null;
 let systemLanguage = 'en';
 let rendererReady = false;
 let minecraftAuth = null;
+let cloudAuth = null;
+let playtimeTracker = null;
+let cloudHeartbeat = null;
+let cloudSyncInFlight = false;
 let launcherAwayForGame = false;
 
 function syncMinecraftAuthState() {
@@ -421,6 +427,37 @@ function createWindow() {
     mainWindow.loadURL(devUrl);
   } else {
     mainWindow.loadFile(path.join(rootDir, 'dist', 'index.html'));
+  }
+}
+
+function publishCloudState() {
+  if (!service || !cloudAuth) return;
+  service.cloudState = cloudAuth.getPublicState();
+  service.emitChanged();
+}
+
+async function syncPendingPlaySessions() {
+  if (!service || !cloudAuth || !playtimeTracker) return;
+  if (!cloudAuth.getPublicState().signedIn || cloudSyncInFlight) return;
+  cloudSyncInFlight = true;
+  try {
+    let changed = false;
+    for (let round = 0; round < 10; round += 1) {
+      const pending = playtimeTracker.takePending(50);
+      if (!pending.length) break;
+      await cloudAuth.syncPlaySessions(pending);
+      playtimeTracker.markSynced(pending.map((session) => session.id));
+      changed = true;
+    }
+    if (changed) {
+      service.playtime = playtimeTracker;
+      service.emitChanged();
+    }
+  } catch {
+    // Play sessions remain in the local queue and are retried on the next
+    // login, launch exit or Cloud page refresh.
+  } finally {
+    cloudSyncInFlight = false;
   }
 }
 
@@ -997,6 +1034,62 @@ function registerIpc() {
     return true;
   });
 
+  handle('cloud:login-start', async () => cloudAuth.startLogin());
+  handle('cloud:open-login', async () => {
+    let uri = 'https://login.microsoft.com/device';
+    try {
+      const candidate = new URL(cloudAuth.getVerificationUri());
+      if (
+        candidate.protocol === 'https:' &&
+        ['login.microsoft.com', 'login.microsoftonline.com', 'login.live.com', 'www.microsoft.com'].includes(candidate.hostname)
+      ) {
+        uri = candidate.toString();
+      }
+    } catch {
+      /* use the known Microsoft device page */
+    }
+    await shell.openExternal(uri);
+    return true;
+  });
+  handle('cloud:login-poll', async () => {
+    const result = await cloudAuth.pollLogin();
+    if (result.status === 'success') {
+      await syncPendingPlaySessions();
+      publishCloudState();
+    }
+    return result;
+  });
+  handle('cloud:login-cancel', () => {
+    cloudAuth.cancelLogin();
+    return true;
+  });
+  handle('cloud:logout', async () => {
+    await cloudAuth.logout();
+    publishCloudState();
+    return true;
+  });
+  handle('cloud:overview', async () => {
+    await syncPendingPlaySessions();
+    return cloudAuth.getOverview();
+  });
+  handle('cloud:backup-create', async () => {
+    await syncPendingPlaySessions();
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, '0');
+    const name = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    return cloudAuth.createBackup(name, service.exportTextConfigBackup());
+  });
+  handle('cloud:backup-restore', async (backupId) => {
+    const backup = await cloudAuth.getBackup(String(backupId || ''));
+    return service.restoreTextConfigBackup(backup?.payload);
+  });
+  handle('cloud:backup-delete', async (backupId) => cloudAuth.deleteBackup(String(backupId || '')));
+  handle('cloud:delete-account', async () => {
+    await cloudAuth.deleteAccount();
+    publishCloudState();
+    return true;
+  });
+
   handle('updates:check', () =>
     checkForUpdates({
       currentVersion: app.getVersion(),
@@ -1208,6 +1301,11 @@ async function start() {
   }
   service.minecraftAccount = minecraftAuth.getAccount();
   syncMinecraftAuthState();
+  cloudAuth = new CloudAccountManager({ dataDir, safeStorage }).load();
+  cloudAuth.onChange = () => publishCloudState();
+  playtimeTracker = new PlaytimeTracker({ dataDir }).load();
+  service.cloudState = cloudAuth.getPublicState();
+  service.playtime = playtimeTracker;
   helperPath = await prepareIconHelper();
   await ensureMissingProfileIcons();
   service.on('changed', () => {
@@ -1217,6 +1315,32 @@ async function start() {
   service.on('launch-exit', () => {
     restoreLauncherAfterGameExit();
   });
+  service.on('launch-start', ({ profileId }) => {
+    try {
+      playtimeTracker.start(service.profile(profileId));
+      service.emitChanged();
+    } catch {
+      /* A missing profile should not break the launch itself. */
+    }
+  });
+  service.on('launch-exit', ({ profileId }) => {
+    try {
+      playtimeTracker.finish(profileId);
+      service.emitChanged();
+    } catch {
+      /* Keep the game exit flow working even if local stats cannot be saved. */
+    }
+    void syncPendingPlaySessions();
+  });
+  cloudHeartbeat = setInterval(() => {
+    try {
+      playtimeTracker?.heartbeat();
+    } catch {
+      /* The next heartbeat can try again. */
+    }
+  }, 30_000);
+  cloudHeartbeat.unref?.();
+  void syncPendingPlaySessions();
 
   registerIpc();
   createTray();
@@ -1234,6 +1358,8 @@ if (gotLock) {
     isQuitting = true;
   });
   app.on('will-quit', () => {
+    if (cloudHeartbeat) clearInterval(cloudHeartbeat);
+    cloudHeartbeat = null;
     if (tray && !tray.isDestroyed()) tray.destroy();
     tray = null;
     trayMenu = null;

@@ -118,7 +118,7 @@ try {
   // Reopen from tray, switch the setting back to Ask every time.
   await first.app.evaluate(() => globalThis.__sytronicTest.invokeTrayItem('Open Sytronic Runner Window'));
   await waitForMain(first.app, () => globalThis.__sytronicTest.getWindowState().visible, 'tray Open after silent hide');
-  await page.locator('.sidebar-footer .nav-item:not(.feedback-link)').click();
+  await page.locator('.sidebar-footer .settings-link').click();
   await page.waitForSelector('.page--settings');
   await page.getByRole('radio', { name: 'Ask every time' }).click();
   await page.waitForFunction(

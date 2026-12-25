@@ -57,7 +57,7 @@ try {
   ]);
   assert.equal(await page.locator('.launch-game-icon').count(), 1);
 
-  await page.locator('.sidebar-footer .nav-item:not(.feedback-link)').click();
+  await page.locator('.sidebar-footer .settings-link').click();
   await page.waitForSelector('.page--settings');
   assert.match(await page.locator('.page-head h1').innerText(), /设置/);
   assert.equal(await page.locator('#language-select').inputValue(), 'system');

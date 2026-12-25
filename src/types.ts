@@ -1,6 +1,6 @@
 export type LoaderType = '3dmigoto' | 'custom' | 'minecraft' | 'none';
 export type GameEdition = 'cn' | 'global' | 'unspecified';
-export type Page = 'overview' | 'library' | 'activity' | 'settings' | 'minecraftProfile';
+export type Page = 'overview' | 'library' | 'activity' | 'settings' | 'minecraftProfile' | 'cloud';
 
 export interface GameProfile {
   id: string;
@@ -130,6 +130,70 @@ export interface RuntimeState {
   minecraftAccount: MinecraftAccount | null;
   minecraftMode: MinecraftAccountMode;
   minecraftLocalAccount: MinecraftLocalAccount | null;
+  cloud: CloudAccountState;
+  playtime: PlaytimePublicState;
+}
+
+export interface CloudUser {
+  id: number;
+  displayName: string;
+  email: string;
+}
+
+export interface CloudAccountState {
+  signedIn: boolean;
+  user: CloudUser | null;
+  expiresAt: string | null;
+}
+
+export interface CloudLoginPrompt {
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  expiresIn: number;
+}
+
+export type CloudLoginPoll =
+  | { status: 'pending' | 'slow_down' | 'expired' | 'declined' }
+  | { status: 'success'; account: CloudUser };
+
+export interface CloudGameSummary {
+  profileId: string;
+  gameName: string;
+  totalSeconds: number;
+  sessions: number;
+  lastPlayedAt: string | null;
+}
+
+export interface CloudBackupSummary {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: string;
+}
+
+export interface CloudOverview {
+  user: CloudUser;
+  playtime: {
+    totalSeconds: number;
+    games: CloudGameSummary[];
+  };
+  backups: CloudBackupSummary[];
+}
+
+export interface PlaytimeActive {
+  profileId: string;
+  gameName: string;
+  startedAt: string;
+  lastSeenAt: string;
+}
+
+export interface PlaytimePublicState {
+  totalSeconds: number;
+  games: { profileId: string; gameName: string; totalSeconds: number }[];
+  active: PlaytimeActive[];
+  pendingCount: number;
 }
 
 export interface MinecraftAccount {
@@ -298,6 +362,16 @@ export interface SytronicBridge {
   openUpdateRelease(url: string): Promise<boolean>;
   copyText(text: string): Promise<boolean>;
   openFeedback(): Promise<boolean>;
+  cloudLoginStart(): Promise<CloudLoginPrompt>;
+  cloudLoginPoll(): Promise<CloudLoginPoll>;
+  cloudLoginCancel(): Promise<boolean>;
+  cloudOpenLogin(): Promise<boolean>;
+  cloudLogout(): Promise<boolean>;
+  cloudOverview(): Promise<CloudOverview>;
+  cloudBackupCreate(): Promise<CloudBackupSummary>;
+  cloudBackupRestore(backupId: string): Promise<{ restoredProfiles: number }>;
+  cloudBackupDelete(backupId: string): Promise<boolean>;
+  cloudDeleteAccount(): Promise<boolean>;
   installUpdate(version: string): Promise<UpdateInstallResult>;
   pauseUpdate(): Promise<{ paused: boolean }>;
   resumeUpdate(): Promise<{ paused: boolean }>;

@@ -12,6 +12,7 @@ import {
   writeEntries,
 } from './archive.js';
 import { buildProfileRecord } from './profiles.js';
+import { normalizeWorkspace } from './store.js';
 import { clearManagedDeployment, patchD3dxIni, readDeployment, stageMods } from './deploy.js';
 import { PRESETS } from './presets.js';
 import {
@@ -41,7 +42,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.15', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.16', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -53,6 +54,8 @@ export class RunnerService extends EventEmitter {
     this.minecraftAccount = null;
     this.minecraftMode = 'online';
     this.minecraftLocalAccount = null;
+    this.cloudState = null;
+    this.playtime = null;
     for (const preset of PRESETS) {
       try {
         const bytes = fs.readFileSync(path.join(this.resourcesDir, 'preset-icons', `${preset.id}.png`));
@@ -82,6 +85,8 @@ export class RunnerService extends EventEmitter {
         minecraftAccount: this.minecraftAccount || null,
         minecraftMode: this.minecraftMode,
         minecraftLocalAccount: this.minecraftLocalAccount || null,
+        cloud: this.cloudState || { signedIn: false, user: null, expiresAt: null },
+        playtime: this.playtime?.getPublicState() || { totalSeconds: 0, games: [], active: [], pendingCount: 0 },
       },
     };
   }
@@ -296,6 +301,59 @@ export class RunnerService extends EventEmitter {
     this.store.save();
     this.emitChanged();
     return created;
+  }
+
+  exportTextConfigBackup() {
+    return {
+      schema: 'sytronic-runner-text-backup',
+      version: 1,
+      appVersion: this.version,
+      exportedAt: new Date().toISOString(),
+      activeProfileId: this.store.state.activeProfileId || null,
+      profiles: JSON.parse(JSON.stringify(this.store.state.profiles || [])),
+      settings: JSON.parse(JSON.stringify(this.store.state.settings || {})),
+    };
+  }
+
+  restoreTextConfigBackup(payload) {
+    if (!payload || typeof payload !== 'object' || payload.schema !== 'sytronic-runner-text-backup' || payload.version !== 1) {
+      throw new Error('This backup is not a supported Sytronic Runner text configuration backup.');
+    }
+    if (this.running.size) throw new Error('Close running games before restoring a configuration backup.');
+    if (!Array.isArray(payload.profiles) || payload.profiles.length > 200) {
+      throw new Error('This backup has an invalid game profile list.');
+    }
+    const ids = new Set();
+    for (const profile of payload.profiles) {
+      if (!profile || typeof profile !== 'object' || typeof profile.id !== 'string' || !profile.id || typeof profile.name !== 'string' || !profile.name) {
+        throw new Error('This backup contains an invalid game profile.');
+      }
+      if (ids.has(profile.id)) throw new Error('This backup contains duplicate game profile ids.');
+      ids.add(profile.id);
+    }
+    if (!payload.settings || typeof payload.settings !== 'object' || Array.isArray(payload.settings)) {
+      throw new Error('This backup has invalid settings.');
+    }
+    if (payload.activeProfileId !== null && payload.activeProfileId !== undefined && !ids.has(payload.activeProfileId)) {
+      throw new Error('This backup has an unknown active game profile.');
+    }
+    for (const profile of this.store.state.profiles) {
+      if (isMinecraftProfile(profile)) clearMinecraftDeployment(this.dataDir, profile);
+      else clearManagedDeployment(this.dataDir, profile);
+    }
+    const next = normalizeWorkspace({
+      ...this.store.state,
+      profiles: payload.profiles,
+      settings: payload.settings,
+      activeProfileId: payload.activeProfileId ?? this.store.state.activeProfileId,
+    });
+    this.store.state.profiles = next.profiles;
+    this.store.state.settings = next.settings;
+    this.store.state.activeProfileId = next.activeProfileId;
+    this.store.log('profile', 'Text config restored', `${next.profiles.length} game profiles restored from a cloud backup`);
+    this.store.save();
+    this.emitChanged();
+    return { restoredProfiles: next.profiles.length };
   }
 
   setActiveProfile(profileId) {
@@ -547,6 +605,7 @@ export class RunnerService extends EventEmitter {
   attachRunningSession(profile, child, startedAt, detail) {
     const profileId = profile.id;
     this.running.set(profileId, { child, startedAt });
+    this.emit('launch-start', { profileId, profileName: profile.name, startedAt });
     profile.lastPlayedAt = new Date().toISOString();
     this.store.log('launch', 'Launch requested', detail);
     this.store.save();
@@ -793,7 +852,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.15' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.16' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }

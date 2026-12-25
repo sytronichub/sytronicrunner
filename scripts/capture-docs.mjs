@@ -51,7 +51,7 @@ await page.keyboard.press('Escape');
 await nav('Activity').click();
 await page.waitForSelector('.page--activity');
 await snap('activity.png');
-await page.locator('.sidebar-footer .nav-item').click();
+await page.locator('.sidebar-footer .settings-link').click();
 await page.waitForSelector('.page--settings');
 await snap('settings.png');
 await nav('Overview').click();

@@ -159,6 +159,11 @@ export default {
         html: '<p>This is a static website hosted with GitHub Pages and resolved through Cloudflare DNS. It does not use advertising or analytics cookies and does not load third-party fonts or scripts. If you choose a language, that choice may be kept in your browser’s local storage so the site can remember it. GitHub may process technical request data such as IP addresses and browser user agents as described in the GitHub Privacy Statement, and Cloudflare processes DNS queries under its own privacy notice. We do not sell or rent personal information.</p>',
       },
       {
+        id: 'cloud',
+        title: 'Optional Sytronic Cloud account',
+        html: '<p>Sytronic Cloud is optional; local play, profiles, mods and playtime recording work without it. If you choose to connect, you sign in with Microsoft through a separate device-code flow. We receive your Microsoft account identifier (tenant and subject), display name, and email address if Microsoft provides it. An opaque Sytronic session token is stored on your device with Electron <code>safeStorage</code> where available; our database stores only a hash of that token.</p><p>Cloud data consists of completed play sessions (profile id, game name, start and end time, duration) and the text configuration backups you create. A backup includes game profiles, app settings and the active profile id, and can therefore include local file paths and game names. It excludes MOD files, saves, icons, Microsoft or Minecraft tokens and passwords. Completed sessions are queued locally and uploaded only while you are signed in. There is no background polling, analytics or advertising use.</p><p>Sytronic Cloud runs on Cloudflare Workers and D1. In the app you can delete individual backups, or delete your cloud user and all synced sessions and backups. Deleting cloud data does not delete local profiles, local playtime or local files, and does not affect your Microsoft account.</p>',
+      },
+      {
         id: 'choices',
         title: 'Your choices and retention',
         html: '<p>You can use the app without online features. You can delete profiles, mods and saved accounts, or delete the entire local data folder; sign out to remove saved Microsoft credentials; and clear site data in your browser to remove a remembered language. Some features belong to third parties, so their own choices and account controls also apply.</p>',
@@ -220,6 +225,11 @@ export default {
         id: 'third-parties',
         title: 'Third-party services and content',
         html: '<p>The app can connect to Microsoft, Xbox Live, Minecraft services, GitHub, Modrinth, CurseForge/MCIM mirrors, modpack sources, authlib-injector servers, mod loaders and hosting services. Those services and the content they provide are controlled by third parties and may change or be unavailable. Their terms and privacy policies apply. Links do not imply endorsement, and we are not responsible for third-party content or services.</p>',
+      },
+      {
+        id: 'cloud',
+        title: 'Optional Sytronic Cloud',
+        html: '<p>Sytronic Cloud is an optional convenience service that stores completed play sessions and text configuration backups. Local profiles, playtime, game files, accounts and tokens remain on your device; keep your own backups of game data. The service is provided as-is and may change or be unavailable. Do not abuse it or upload unlawful content. You can delete individual backups or delete your cloud user and all cloud data in the app. Cloudflare hosts this service as a data processor, and Cloudflare’s terms also apply to its infrastructure.</p>',
       },
       {
         id: 'files',

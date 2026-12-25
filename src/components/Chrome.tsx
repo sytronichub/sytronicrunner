@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleAlert,
+  Cloud,
   Copy,
   Gamepad2,
   Info,
@@ -276,6 +277,15 @@ export function Sidebar() {
       <div className="sidebar-footer">
         <button
           type="button"
+          className={`nav-item nav-item--footer cloud-link ${page === 'cloud' ? 'is-active' : ''}`}
+          aria-current={page === 'cloud' ? 'page' : undefined}
+          onClick={() => setPage('cloud')}
+        >
+          <Cloud size={16} strokeWidth={1.8} />
+          <span>{t('nav.cloud')}</span>
+        </button>
+        <button
+          type="button"
           className="nav-item nav-item--footer feedback-link"
           onClick={() => void openFeedback()}
         >
@@ -285,7 +295,7 @@ export function Sidebar() {
         <div className="sidebar-footer-row">
           <button
             type="button"
-            className={`nav-item nav-item--footer ${page === 'settings' ? 'is-active' : ''}`}
+            className={`nav-item nav-item--footer settings-link ${page === 'settings' ? 'is-active' : ''}`}
             aria-current={page === 'settings' ? 'page' : undefined}
             onClick={() => setPage('settings')}
           >
@@ -309,6 +319,7 @@ export function PageTopBar() {
     activity: 'topbar.pageActivity',
     settings: 'topbar.pageSettings',
     minecraftProfile: 'topbar.pageMinecraftProfile',
+    cloud: 'topbar.pageCloud',
   };
 
   return (
