@@ -38,7 +38,7 @@ export function OverviewPage() {
   const profile = activeProfile;
   const armed = activeMods.filter((mod) => mod.enabled);
   const running = app.isRunning(profile.id);
-  const recent = app.data.workspace.activity.slice(0, 5);
+  const recent = app.data.workspace.activity.filter((entry) => entry.profileId === profile.id).slice(0, 5);
 
   const launch = async (clean = false) => {
     if (launching || running) return;

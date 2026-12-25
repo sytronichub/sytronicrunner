@@ -37,7 +37,7 @@ import {
 } from '../electron/core/minecraft-auth.js';
 import { RunnerService } from '../electron/core/services.js';
 import { detectAnimeLoader } from '../electron/core/anime-detect.js';
-import { WorkspaceStore } from '../electron/core/store.js';
+import { normalizeWorkspace, WorkspaceStore } from '../electron/core/store.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resourcesDir = path.join(root, 'resources');
@@ -1228,4 +1228,64 @@ test('anime game loader auto-detection finds XXMI Launcher and local 3DMigoto fo
   assert.equal(local.loaderDir, loaderDir);
   assert.equal(local.modsDir, path.join(loaderDir, 'Mods'));
   assert.equal(detectAnimeLoader({ presetId: 'custom', exePath: exe, env: {} }), null);
+});
+
+test('activity entries are attributed to and filtered by the current profile', (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.9' });
+  assert.ok(store.state.activity.every((entry) => entry.profileId === 'demo-profile'));
+  const demoExe = path.join(dataDir, 'demo-game', 'Starlit Echo Demo.exe');
+  const second = service.addProfile({ name: 'Second Game', presetId: 'custom', loaderType: 'none', exePath: demoExe });
+  service.updateProfile(second.id, { ...second, name: 'Second Game' });
+  const sampleMod = store.state.mods.find((mod) => mod.profileId === 'demo-profile');
+  service.toggleMod(sampleMod.id, !sampleMod.enabled);
+  const secondActivity = store.state.activity.filter((entry) => entry.profileId === second.id);
+  const sampleActivity = store.state.activity.filter((entry) => entry.profileId === 'demo-profile');
+  assert.ok(secondActivity.some((entry) => entry.title === 'Profile created'));
+  assert.ok(secondActivity.some((entry) => entry.title === 'Profile updated'));
+  assert.ok(secondActivity.every((entry) => !String(entry.detail).includes('Starlit Echo')));
+  assert.ok(sampleActivity.some((entry) => entry.title === 'Mod armed' || entry.title === 'Mod disarmed'));
+  assert.equal(store.state.activity.length, secondActivity.length + sampleActivity.length);
+  const migrated = normalizeWorkspace({ ...store.state, activity: [{ id: 'legacy', kind: 'launch', title: 'Legacy', detail: 'Starlit Echo · 1s', at: new Date().toISOString() }] });
+  assert.equal(migrated.activity[0].profileId, 'demo-profile');
+});
+
+test('a mismatched MOD version is replaced by a Modrinth version satisfying the required range', async (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, '.minecraft');
+  const loaderId = 'fabric-loader-0.16.0-1.20.1';
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', loaderId), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.9' });
+  const profile = service.addProfile({ name: 'Dependency Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
+  const base = { profileId: profile.id, category: 'Minecraft', source: 'local', sizeBytes: 1, fileCount: 1, installedAt: new Date().toISOString(), enabled: true, minecraftKind: 'mod', modLoaders: ['fabric'] };
+  store.state.mods.push({ ...base, id: 'mod-a', name: 'A', version: '1.0.0', fileName: 'a.jar', modId: 'a', requiredMods: ['b'], modRequirements: [{ id: 'b', range: '>=2.0.0' }] });
+  store.state.mods.push({ ...base, id: 'mod-b-old', name: 'Old B', version: '1.0.0', fileName: 'b.jar', modId: 'b', requiredMods: [], modRequirements: [] });
+  const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'b', name: 'New B', version: '2.1.0' })) }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/project/b/version')) {
+      return new Response(JSON.stringify([
+        { version_number: '1.0.0', files: [{ primary: true, url: 'https://cdn.modrinth.com/data/b/old.jar' }] },
+        { version_number: '2.1.0', name: 'B', project_id: 'b', files: [{ primary: true, url: 'https://cdn.modrinth.com/data/b/new.jar', filename: 'new-b.jar' }] },
+      ]), { status: 200 });
+    }
+    if (url === 'https://cdn.modrinth.com/data/b/new.jar') return new Response(jar, { status: 200 });
+    throw new Error('unexpected dependency URL ' + url);
+  };
+  try {
+    const report = await service.resolveMinecraftMissingMods(profile);
+    assert.equal(report.mismatched.length, 0);
+    const old = store.state.mods.find((mod) => mod.id === 'mod-b-old');
+    const replacement = store.state.mods.find((mod) => mod.name === 'New B');
+    assert.equal(old.enabled, false);
+    assert.equal(replacement.enabled, true);
+    assert.equal(replacement.version, '2.1.0');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -36,7 +36,7 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.8-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.9-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -141,6 +141,10 @@ While a profile is running, its profile and mod controls are locked. Close the g
 
 - **Anime-game loader detection:** for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and Wuthering Waves, choosing the game executable or pressing **Auto-detect XXMI / 3DMigoto** scans the game folder and common XXMI Launcher locations, then pre-fills the XXMI launcher path/args and Mods folder or a local 3DMigoto loader folder. This mirrors the automatic setup flow of mainstream XXMI-based game mod launchers. The fixed **Do not add yet** launch method now hides all loader fields.
 
+
+- **Per-profile recent activity:** activity records now carry `profileId` (legacy entries are attributed by matching profile names on load). Overview **Recent activity** and the Activity page show only entries for the active profile.
+- **More MOD dependency self-healing:** when an armed MOD version does not satisfy a required range, the launcher looks up a replacement on Modrinth for the current mod id, loader, Minecraft version and range, arms it, and disarms the unsatisfied old version.
+
 ## Clean launch
 
 Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher profiles, Sytronic Runner clears its managed staging and starts the profile's game executable directly, without the loader, loader arguments, or MODs. For Minecraft, it removes its own staged JARs and launches the vanilla parent version of the selected version/mod base. Your own mods already in a game folder are never deleted.
@@ -173,7 +177,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.8` matches the `v0.6.8` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.9` matches the `v0.6.9` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -284,7 +288,7 @@ tests/
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
-  minecraft.test.mjs      25 Minecraft auth-chain/multi-account/authlib/launch-argument/JAR/pack staging/online-downloader/Fabric/LiteLoader/Java-download/isolation/MOD-validation tests
+  minecraft.test.mjs      27 Minecraft auth-chain/multi-account/authlib/launch-argument/JAR/pack staging/online-downloader/Fabric/LiteLoader/Java-download/isolation/MOD-validation tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages

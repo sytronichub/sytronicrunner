@@ -57,6 +57,7 @@ export interface ActivityEntry {
   title: string;
   detail: string;
   at: string;
+  profileId?: string | null;
 }
 
 export interface Workspace {

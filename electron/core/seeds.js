@@ -7,7 +7,7 @@ function hoursAgo(hours) {
 }
 
 function activity(id, kind, title, detail, at) {
-  return { id, kind, title, detail, at };
+  return { id, kind, title, detail, at, profileId: 'demo-profile' };
 }
 
 /**

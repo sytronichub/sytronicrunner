@@ -19,7 +19,7 @@ function groupActivity(entries: ActivityEntry[], locale: string): { label: strin
 export function ActivityPage() {
   const app = useApp();
   const { t, locale } = app;
-  const activity = app.data.workspace.activity;
+  const activity = app.data.workspace.activity.filter((entry) => entry.profileId === app.activeProfile?.id);
   const groups = groupActivity(activity, locale);
 
   return (

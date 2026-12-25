@@ -37,7 +37,7 @@ export function normalizeWorkspace(input) {
     return normalized;
   });
   const rawActivity = Array.isArray(input?.activity) ? input.activity : [];
-  const activity = rawActivity
+  let activity = rawActivity
     .filter((entry) => entry && !['download', 'catalog'].includes(entry.kind))
     .slice(0, 100);
   const rawProfiles = Array.isArray(input?.profiles) ? input.profiles : [];
@@ -47,6 +47,14 @@ export function normalizeWorkspace(input) {
       ? raw.edition
       : 'unspecified';
     return { ...raw, edition: isSample ? null : edition };
+  });
+  activity = activity.map((entry) => {
+    if (entry.profileId) return entry;
+    const text = `${entry.title || ''} ${entry.detail || ''}`;
+    const match = [...profiles]
+      .sort((left, right) => String(right.name || '').length - String(left.name || '').length)
+      .find((profile) => profile.name && text.includes(profile.name));
+    return { ...entry, profileId: match?.id || null };
   });
   const language = LANGUAGE_SETTINGS.includes(input?.settings?.language) ? input.settings.language : null;
   // Version 3 is the first release with a language option. Older workspaces
@@ -127,13 +135,21 @@ export class WorkspaceStore {
     writeJsonAtomic(this.workspaceFile, this.state);
   }
 
-  log(kind, title, detail = '', at = new Date().toISOString()) {
+  log(kind, title, detail = '', profileId = null, at = new Date().toISOString()) {
+    if (!profileId) {
+      const text = `${title || ''} ${detail || ''}`;
+      const match = [...this.state.profiles]
+        .sort((left, right) => String(right.name || '').length - String(left.name || '').length)
+        .find((profile) => profile.name && text.includes(profile.name));
+      profileId = match?.id || null;
+    }
     this.state.activity.unshift({
       id: `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
       kind,
       title,
       detail,
       at,
+      profileId,
     });
     if (this.state.activity.length > 100) this.state.activity.length = 100;
   }

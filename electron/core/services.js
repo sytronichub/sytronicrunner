@@ -26,7 +26,7 @@ import {
   stageMinecraftMods,
   validateMinecraftMods,
 } from './minecraft.js';
-import { downloadModrinthDependency } from './minecraft-dependencies.js';
+import { downloadModrinthDependency, versionSatisfies } from './minecraft-dependencies.js';
 import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
 import {
   clampText,
@@ -37,7 +37,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.8', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.9', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -370,7 +370,7 @@ export class RunnerService extends EventEmitter {
       return true;
     } catch (error) {
       clearManagedDeployment(this.dataDir, profile);
-      this.store.log('mod', 'Staging needs attention', error.message);
+      this.store.log('mod', 'Staging needs attention', error.message, profile.id);
       return false;
     }
   }
@@ -394,7 +394,7 @@ export class RunnerService extends EventEmitter {
             mods: this.store.state.mods.filter((item) => item.profileId === profile.id),
           });
         } catch (error) {
-          this.store.log('mod', 'Staging needs attention', error.message);
+          this.store.log('mod', 'Staging needs attention', error.message, profile.id);
         }
       }
     } else if (hadDeployment) this.redeployIfPreviouslyManaged(profile, hadDeployment);
@@ -426,7 +426,7 @@ export class RunnerService extends EventEmitter {
             mods: this.store.state.mods.filter((item) => item.profileId === profile.id),
           });
         } catch (error) {
-          this.store.log('mod', 'Staging needs attention', error.message);
+          this.store.log('mod', 'Staging needs attention', error.message, profile.id);
         }
       } else this.redeployIfPreviouslyManaged(profile, hadDeployment);
     }
@@ -535,7 +535,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.8' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.9' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }
@@ -617,9 +617,67 @@ export class RunnerService extends EventEmitter {
       mods: this.store.state.mods.filter((mod) => mod.profileId === profile.id),
       dataDir: this.dataDir,
     });
-    if (report.missing.length === 0) return report;
+    if (report.missing.length === 0 && report.mismatched.length === 0) return report;
     const tried = new Set();
+    const attemptedMismatch = new Set();
     for (let attempt = 0; attempt < 16; attempt += 1) {
+      const mismatch = report.mismatched.find((entry) => !attemptedMismatch.has(`${entry.id}:${entry.range}`));
+      if (mismatch) {
+        attemptedMismatch.add(`${mismatch.id}:${mismatch.range}`);
+        const found = await downloadModrinthDependency({
+          modId: mismatch.id,
+          range: mismatch.range,
+          loader: report.loader,
+          gameVersion: report.baseVersion,
+        });
+        if (found) {
+          const tempDir = path.join(this.dataDir, 'dependency-temp');
+          const tempFile = path.join(tempDir, path.basename(found.filename));
+          fs.mkdirSync(tempDir, { recursive: true });
+          fs.writeFileSync(tempFile, found.bytes);
+          try {
+            const imported = this.importMinecraftMods(profile.id, [tempFile], 'mod');
+            const replacement = imported.added[0];
+            if (replacement) {
+              replacement.enabled = true;
+              for (const existing of this.store.state.mods) {
+                if (
+                  existing.profileId === profile.id &&
+                  (existing.minecraftKind || 'mod') === 'mod' &&
+                  existing.modId === mismatch.id &&
+                  existing.id !== replacement.id &&
+                  !versionSatisfies(existing.version || '', mismatch.range)
+                ) {
+                  existing.enabled = false;
+                }
+              }
+              this.store.save();
+              this.store.log(
+                'mod',
+                'Dependency updated',
+                `${replacement.name} · ${found.versionNumber} · satisfies ${mismatch.id} ${mismatch.range} · required by ${mismatch.by}`,
+                profile.id,
+              );
+              this.emitChanged();
+            }
+          } catch {
+            /* the final report still shows the unsatisfied version */
+          } finally {
+            fs.rmSync(tempFile, { force: true });
+            try {
+              fs.rmdirSync(tempDir);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        report = getMinecraftModDependencyReport({
+          profile,
+          mods: this.store.state.mods.filter((mod) => mod.profileId === profile.id),
+          dataDir: this.dataDir,
+        });
+        continue;
+      }
       const missing = report.missing.find((entry) => !tried.has(entry.id));
       if (!missing) break;
       tried.add(missing.id);
@@ -630,7 +688,7 @@ export class RunnerService extends EventEmitter {
         if (!existing.enabled) {
           existing.enabled = true;
           this.store.save();
-          this.store.log('mod', 'Dependency enabled', `${existing.name} · required by ${missing.by}`);
+          this.store.log('mod', 'Dependency enabled', `${existing.name} · required by ${missing.by}`, profile.id);
           this.emitChanged();
         }
       } else {
@@ -655,6 +713,7 @@ export class RunnerService extends EventEmitter {
               'mod',
               'Dependency downloaded',
               `${mod.name} · ${found.versionNumber} · required by ${missing.by} · Modrinth`,
+              profile.id,
             );
             this.emitChanged();
           }
@@ -686,7 +745,7 @@ export class RunnerService extends EventEmitter {
     let profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
     if (!clean) {
       let report = getMinecraftModDependencyReport({ profile, mods: profileMods, dataDir: this.dataDir });
-      if (report.missing.length > 0) report = await this.resolveMinecraftMissingMods(profile);
+      if (report.missing.length > 0 || report.mismatched.length > 0) report = await this.resolveMinecraftMissingMods(profile);
       if (report.issues.length > 0) throw new Error(`Minecraft MOD check failed: ${report.issues.join(' ')}`);
       profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
     }
