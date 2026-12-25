@@ -107,7 +107,9 @@ export function OverviewPage() {
                 ? t('overview.loaderMinecraft')
                 : profile.loaderType === '3dmigoto'
                   ? t('overview.loader3dmigoto')
-                  : t('overview.loaderCustom')}
+                  : profile.loaderType === 'none'
+                    ? t('overview.loaderNone')
+                    : t('overview.loaderCustom')}
             </span>
             <span className="dot-separator">·</span>
             <span>{[profile.loaderFamily, editionLabel(t, profile.edition)].filter(Boolean).join(' · ')}</span>
@@ -166,7 +168,9 @@ export function OverviewPage() {
             <dd title={profile.loaderType === 'custom' ? profile.loaderArgs : undefined}>
               {profile.loaderType === 'custom'
                 ? profile.loaderArgs || t('overview.launchArgsNone')
-                : t('overview.launchArgsManaged')}
+                : profile.loaderType === 'none'
+                  ? t('overview.launchArgsDirect')
+                  : t('overview.launchArgsManaged')}
             </dd>
           </div>
         </dl>

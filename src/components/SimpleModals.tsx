@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, FileArchive, FolderInput, LoaderCircle } from 'lucide-react';
+import { ArrowRight, FileArchive, FolderInput, LoaderCircle, Upload } from 'lucide-react';
 import { useApp, type ModalState } from '../app-context';
 import { Modal, Spinner } from './ui';
 
@@ -9,7 +9,7 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
   const app = useApp();
   const { t } = app;
   const profile = app.activeProfile;
-  const [busy, setBusy] = useState<'folder' | 'zip' | 'jar' | 'resourcepack' | 'shader' | null>(null);
+  const [busy, setBusy] = useState<'folder' | 'zip' | 'jar' | 'resourcepack' | 'shader' | 'modpack' | null>(null);
   if (!profile) return null;
   const isMinecraft = profile.presetId === 'minecraft';
 
@@ -61,6 +61,36 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const handleMinecraftModpack = async (action: 'import' | 'export') => {
+    if (busy) return;
+    setBusy('modpack');
+    try {
+      if (action === 'import') {
+        const result = await window.sytronic.importMinecraftModpack(profile.id);
+        if (result.cancelled) return;
+        const added = result.added?.length ?? 0;
+        app.toast(
+          t(added === 1 ? 'toast.modsImportedOne' : 'toast.modsImportedOther', { count: added }),
+          t('toast.modsImportedDetail', { name: profile.name }),
+          'success',
+        );
+      } else {
+        const result = await window.sytronic.exportMinecraftModpack(profile.id);
+        if (result.cancelled) return;
+        app.toast(
+          t('toast.modpackExported'),
+          t('toast.modpackExportedDetail', { count: result.files ?? 0, name: profile.name }),
+          'success',
+        );
+      }
+      onClose();
+    } catch (caught) {
+      app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <Modal
       title={t('addMods.title')}
@@ -100,6 +130,26 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
               <span>{t('addMods.shaderBody')}</span>
             </span>
             <span className="choice-tail">{busy === 'shader' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void handleMinecraftModpack('import')}>
+            <span className="choice-icon">
+              <FileArchive size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.modpackImportTitle')}</strong>
+              <span>{t('addMods.modpackImportBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void handleMinecraftModpack('export')}>
+            <span className="choice-icon">
+              <Upload size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.modpackExportTitle')}</strong>
+              <span>{t('addMods.modpackExportBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
           </button>
         </div>
       ) : (

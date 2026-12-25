@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 
@@ -27,6 +27,7 @@ import {
   installMinecraftLoader,
   mapMinecraftDownloadUrl,
 } from '../electron/core/minecraft-downloader.js';
+import { downloadModrinthDependency, versionSatisfies } from '../electron/core/minecraft-dependencies.js';
 import {
   completeMicrosoftAuth,
   exchangeDeviceCode,
@@ -226,6 +227,7 @@ test('Minecraft JAR metadata and staged mods are isolated from the user mods fol
     modId: 'example',
     loaders: ['fabric'],
     requiredMods: [],
+    modRequirements: [],
     mcVersion: '',
   });
   assert.equal(parseMinecraftModMetadata(Buffer.from('not a zip'), 'NoMeta-2.0.jar').name, 'NoMeta-2.0');
@@ -361,6 +363,9 @@ test('resource packs and shader packs stage into their own folders and keep user
     fs.writeFileSync(path.join(gameDir, folder, fileName), 'user content');
   }
   fs.writeFileSync(path.join(gameDir, 'options.txt'), 'resourcePacks:["vanilla","file/user-pack.zip"]\nlang:en_us\n');
+  fs.mkdirSync(path.join(gameDir, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'config', 'iris.properties'), 'maxShadowRenderDistance=32\nshaderPack=\nenableShaders=false\n');
+  fs.writeFileSync(path.join(gameDir, 'optionsshaders.txt'), 'shaderPack=\n');
   const result = stageMinecraftMods({
     dataDir,
     profile,
@@ -383,6 +388,10 @@ test('resource packs and shader packs stage into their own folders and keep user
     fs.readFileSync(path.join(gameDir, 'options.txt'), 'utf8'),
     /resourcePacks:\["vanilla","file\/user-pack\.zip","file\/syt_rp-1__Pack\.zip"\]/,
   );
+  assert.match(fs.readFileSync(path.join(gameDir, 'config', 'iris.properties'), 'utf8'), /shaderPack=syt_sh-1__Shader\.zip/);
+  assert.match(fs.readFileSync(path.join(gameDir, 'config', 'iris.properties'), 'utf8'), /enableShaders=true/);
+  assert.match(fs.readFileSync(path.join(gameDir, 'config', 'iris.properties'), 'utf8'), /maxShadowRenderDistance=32/);
+  assert.match(fs.readFileSync(path.join(gameDir, 'optionsshaders.txt'), 'utf8'), /shaderPack=syt_sh-1__Shader\.zip/);
   clearMinecraftDeployment(dataDir, profile);
   assert.deepEqual(fs.readdirSync(path.join(gameDir, 'mods')), ['user-mod.jar']);
   assert.deepEqual(fs.readdirSync(path.join(gameDir, 'resourcepacks')), ['user-pack.zip']);
@@ -390,6 +399,9 @@ test('resource packs and shader packs stage into their own folders and keep user
   const optionsAfter = fs.readFileSync(path.join(gameDir, 'options.txt'), 'utf8');
   assert.match(optionsAfter, /resourcePacks:\["vanilla","file\/user-pack\.zip"\]/);
   assert.match(optionsAfter, /lang:en_us/);
+  assert.match(fs.readFileSync(path.join(gameDir, 'config', 'iris.properties'), 'utf8'), /shaderPack=\r?\n/);
+  assert.match(fs.readFileSync(path.join(gameDir, 'config', 'iris.properties'), 'utf8'), /enableShaders=false/);
+  assert.match(fs.readFileSync(path.join(gameDir, 'optionsshaders.txt'), 'utf8'), /shaderPack=\r?\n/);
 });
 
 test('resource pack metadata reads pack.mcmeta without inventing versions', () => {
@@ -762,6 +774,11 @@ test('MOD metadata and validation catch wrong loader families and missing requir
   ]);
   const vanillaProfile = { ...fabricProfile, minecraftVersion: '1.20.1' };
   assert.match(validateMinecraftMods({ profile: vanillaProfile, mods: [modA] })[0], /selected Minecraft version is vanilla/);
+  const strictA = { ...modA, modRequirements: [{ id: 'b', range: '>=2.0.0' }] };
+  const oldB = { ...modB, version: '1.0.0' };
+  assert.match(validateMinecraftMods({ profile: fabricProfile, mods: [strictA, oldB] })[0], /requires b >=2\.0\.0.*does not satisfy/);
+  const newB = { ...modB, version: '2.1.0' };
+  assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [strictA, newB] }), []);
 
   const dependencyJar = Buffer.from(
     zipSync({
@@ -1021,4 +1038,167 @@ test('LiteLoader online installer creates a legacy launch-wrapper version and do
   assert.equal(listMinecraftVersions(gameDir).find((entry) => entry.id === result.versionId).loader, 'liteloader');
   assert.ok(fs.existsSync(path.join(gameDir, 'libraries', 'com', 'mumfrey', 'liteloader', '1.12.2-SNAPSHOT', 'liteloader-1.12.2-SNAPSHOT.jar')));
   assert.ok(progress.some((entry) => entry.phase === 'loader-download'));
+});
+
+test('a regular profile with launch method not added saves only the location and still launches directly', async (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.7' });
+  const sample = service.profile('demo-profile');
+  const updated = service.updateProfile('demo-profile', { ...sample, loaderType: 'none' });
+  assert.equal(updated.loaderType, 'none');
+  assert.equal(updated.exePath, sample.exePath);
+  assert.equal(updated.loaderPath, '');
+  assert.equal(updated.modsDir, '');
+  assert.throws(() => service.importModsFromEntries('demo-profile', new Map([['dummy', new Map([['mod.ini', Buffer.from('')]])]])), /only stores a game location/);
+  const exited = once(service, 'launch-exit');
+  const result = await service.launchProfile('demo-profile');
+  assert.equal(result.staged, 0);
+  assert.equal(result.mode, 'vanilla');
+  assert.equal(service.running.has('demo-profile'), true);
+  assert.ok(store.state.activity.some((entry) => entry.detail.includes('direct launch')));
+  const [exit] = await exited;
+  assert.equal(exit.code, 0);
+});
+
+test('game launch window behavior setting is validated and persisted', (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.7' });
+  assert.equal(store.state.settings.gameLaunchBehavior, 'hide');
+  service.updateSettings({ gameLaunchBehavior: 'minimize' });
+  assert.equal(store.state.settings.gameLaunchBehavior, 'minimize');
+  service.updateSettings({ gameLaunchBehavior: 'invalid-value' });
+  assert.equal(store.state.settings.gameLaunchBehavior, 'minimize');
+  service.updateSettings({ gameLaunchBehavior: 'keep' });
+  const reloaded = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  assert.equal(reloaded.state.settings.gameLaunchBehavior, 'keep');
+});
+
+test('multiple Microsoft accounts are stored, switchable, and sign out only the active one', async (t) => {
+  const dataDir = tempDir(t);
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.from(text, 'utf8'),
+    decryptString: (buffer) => Buffer.from(buffer).toString('utf8'),
+  };
+  let loginIndex = 0;
+  const fetchImpl = async (url, options = {}) => {
+    const target = String(url);
+    const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+    if (target.includes('oauth20_connect.srf')) {
+      loginIndex += 1;
+      return json({ device_code: `device-${loginIndex}`, user_code: 'CODE', verification_uri: 'https://www.microsoft.com/link', interval: 5, expires_in: 900 });
+    }
+    if (target.includes('oauth20_token.srf')) {
+      const match = /device_code=device-(\d+)/.exec(String(options.body || ''));
+      const index = match ? Number(match[1]) : loginIndex;
+      return json({ access_token: `msa-${index}`, refresh_token: `refresh-${index}` });
+    }
+    if (target.includes('user.auth.xboxlive.com')) return json({ Token: 'xbl', DisplayClaims: { xui: [{ uhs: 'uhs' }] } });
+    if (target.includes('xsts.auth.xboxlive.com')) return json({ Token: 'xsts', DisplayClaims: { xui: [{ xid: 'xuid' }] } });
+    if (target.includes('login_with_xbox')) return json({ access_token: 'mc-token', expires_in: 3600 });
+    if (target.includes('entitlements/mcstore')) return json({ items: [{ name: 'game_minecraft' }] });
+    if (target.includes('/minecraft/profile')) {
+      return json({ id: (loginIndex === 1 ? '1' : '2').repeat(32), name: loginIndex === 1 ? 'FirstMS' : 'SecondMS' });
+    }
+    throw new Error('unexpected Microsoft URL ' + target);
+  };
+  const manager = new MinecraftAuthManager({ dataDir, safeStorage, fetchImpl });
+  await manager.load();
+  await manager.startLogin();
+  const first = await manager.pollLogin();
+  assert.equal(first.status, 'success');
+  assert.equal(first.account.name, 'FirstMS');
+  await manager.startLogin();
+  const second = await manager.pollLogin();
+  assert.equal(second.status, 'success');
+  assert.equal(second.account.name, 'SecondMS');
+  assert.equal(manager.microsoftAccounts.length, 2);
+  const view = manager.getAccountsView();
+  assert.equal(view.accounts.filter((entry) => entry.kind === 'online').length, 2);
+  assert.equal(view.activeKey, 'microsoft:22222222-2222-2222-2222-222222222222');
+  const firstId = '11111111-1111-1111-1111-111111111111';
+  manager.activateAccount(`microsoft:${firstId}`);
+  assert.equal(manager.getAccount().name, 'FirstMS');
+  assert.equal(manager.mode, 'online');
+  const reloaded = new MinecraftAuthManager({ dataDir, safeStorage, fetchImpl });
+  await reloaded.load();
+  assert.equal(reloaded.microsoftAccounts.length, 2);
+  assert.equal(reloaded.getAccount().name, 'FirstMS');
+  assert.equal(reloaded.getAccountsView().accounts.filter((entry) => entry.kind === 'online').length, 2);
+  reloaded.logout();
+  assert.equal(reloaded.getAccount().name, 'SecondMS');
+  assert.equal(reloaded.microsoftAccounts.length, 1);
+  reloaded.logout();
+  assert.equal(reloaded.getAccount(), null);
+  assert.equal(reloaded.microsoftAccounts.length, 0);
+});
+
+test('MOD dependency ranges use Maven/semver comparisons and Modrinth lookup selects a satisfied version', async () => {
+  assert.equal(versionSatisfies('2.1.0', '>=2.0.0'), true);
+  assert.equal(versionSatisfies('1.9.9', '>=2.0.0'), false);
+  assert.equal(versionSatisfies('1.20.4', '[1.20.1,1.21)'), true);
+  assert.equal(versionSatisfies('1.21', '[1.20.1,1.21)'), false);
+  assert.equal(versionSatisfies('0.16.5', '0.16.x'), true);
+  assert.equal(versionSatisfies('47.2.0', '[47,)'), true);
+  assert.equal(versionSatisfies('2.1.0', '>=1.0.0 <2.0.0'), false);
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).startsWith('https://api.modrinth.com/v2/project/required-lib/version')) {
+      assert.match(decodeURIComponent(String(url)), /game_versions=\["1\.20\.1"\]/);
+      assert.match(decodeURIComponent(String(url)), /loaders=\["fabric"\]/);
+      return new Response(JSON.stringify([
+        { version_number: '1.0.0', files: [{ primary: true, url: 'https://cdn.modrinth.com/data/x/old.jar' }] },
+        { version_number: '2.2.0', name: 'Lib', project_id: 'p', files: [{ primary: true, url: 'https://cdn.modrinth.com/data/x/lib.jar', filename: 'lib.jar' }] },
+      ]), { status: 200 });
+    }
+    if (url === 'https://cdn.modrinth.com/data/x/lib.jar') return new Response(Buffer.from('jar bytes'), { status: 200 });
+    throw new Error('unexpected Modrinth URL ' + url);
+  };
+  const found = await downloadModrinthDependency({
+    modId: 'required-lib',
+    range: '>=2.0.0',
+    loader: 'fabric',
+    gameVersion: '1.20.1',
+    fetchImpl,
+  });
+  assert.equal(found.versionNumber, '2.2.0');
+  assert.equal(found.bytes.toString(), 'jar bytes');
+  assert.ok(calls.some((url) => url.endsWith('/lib.jar')));
+  assert.equal(await downloadModrinthDependency({
+    modId: 'required-lib',
+    range: '>=9.0.0',
+    loader: 'fabric',
+    gameVersion: '1.20.1',
+    fetchImpl,
+  }), null);
+});
+
+test('Modrinth .mrpack export and import round-trip a profile library', async (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, 'mc', '.minecraft');
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.7' });
+  const profile = service.addProfile({ name: 'Pack Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: '1.20.1' });
+  const jarPath = path.join(dataDir, 'sample-pack-mod.jar');
+  fs.writeFileSync(jarPath, zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'pack-test', name: 'Pack Test Mod', version: '1.0.0' })) }));
+  service.importMinecraftMods(profile.id, [jarPath], 'mod');
+  const destination = path.join(dataDir, 'exported.mrpack');
+  const exported = service.exportMinecraftModpack(profile.id, destination);
+  assert.equal(exported.files, 1);
+  assert.equal(fs.existsSync(destination), true);
+  const archive = unzipSync(new Uint8Array(fs.readFileSync(destination)));
+  const index = JSON.parse(Buffer.from(archive['modrinth.index.json']).toString('utf8'));
+  assert.equal(index.formatVersion, 1);
+  assert.equal(index.dependencies.minecraft, '1.20.1');
+  assert.ok(archive['overrides/mods/sample-pack-mod.jar']);
+  const imported = await service.importMinecraftModpack(profile.id, destination);
+  assert.equal(imported.added.length, 1);
+  assert.equal(imported.added[0].enabled, true);
+  assert.equal(imported.added[0].name, 'Pack Test Mod');
+  assert.equal(store.state.mods.filter((mod) => mod.profileId === profile.id).length, 2);
 });

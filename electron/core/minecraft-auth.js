@@ -255,6 +255,7 @@ export class MinecraftAuthManager {
     this.localFile = path.join(dataDir, 'minecraft-local-account.json');
     this.authlibFile = path.join(dataDir, 'minecraft-authlib-accounts.json');
     this.state = null;
+    this.microsoftAccounts = [];
     this.pending = null;
     this.persisted = false;
     this.mode = 'online';
@@ -273,10 +274,14 @@ export class MinecraftAuthManager {
         if (stored?.data && stored?.encrypted) {
           const decrypted = this.safeStorage.decryptString(Buffer.from(stored.data, 'base64'));
           const state = JSON.parse(decrypted);
-          if (state?.refreshToken && state?.account?.id && state?.account?.name) {
+          if (Array.isArray(state?.accounts)) {
+            this.microsoftAccounts = state.accounts.filter((entry) => entry?.refreshToken && entry?.account?.id && entry?.account?.name);
+            this.state = this.microsoftAccounts.find((entry) => entry.account.id === state.activeId) || this.microsoftAccounts[0] || null;
+          } else if (state?.refreshToken && state?.account?.id && state?.account?.name) {
+            this.microsoftAccounts = [state];
             this.state = state;
-            this.persisted = true;
           }
+          this.persisted = Boolean(this.state);
         }
       } catch {
         this.state = null;
@@ -377,16 +382,19 @@ export class MinecraftAuthManager {
 
   save() {
     try {
-      if (!this.state) {
+      if (!this.state && this.microsoftAccounts.length === 0) {
         fs.rmSync(this.file, { force: true });
         this.persisted = false;
         return;
       }
+      if (!this.state) this.state = this.microsoftAccounts[0] || null;
       if (!this.safeStorage?.isEncryptionAvailable?.()) {
         this.persisted = false;
         return;
       }
-      const data = this.safeStorage.encryptString(JSON.stringify(this.state)).toString('base64');
+      const data = this.safeStorage
+        .encryptString(JSON.stringify({ accounts: this.microsoftAccounts, activeId: this.state?.account?.id || null }))
+        .toString('base64');
       fs.mkdirSync(this.dataDir, { recursive: true });
       fs.writeFileSync(this.file, JSON.stringify({ version: 1, encrypted: true, data }), 'utf8');
       this.persisted = true;
@@ -429,13 +437,13 @@ export class MinecraftAuthManager {
   getActiveKey() {
     if (this.mode === 'offline' && this.activeOfflineId) return `offline:${this.activeOfflineId}`;
     if (this.mode === 'authlib' && this.activeAuthlibId) return `authlib:${this.activeAuthlibId}`;
-    return 'microsoft';
+    return this.state?.account?.id ? `microsoft:${this.state.account.id}` : 'microsoft';
   }
 
   getAccountsView() {
     const accounts = [];
-    if (this.state?.account) {
-      accounts.push({ key: 'microsoft', kind: 'online', name: this.state.account.name, id: this.state.account.id });
+    for (const entry of this.microsoftAccounts) {
+      accounts.push({ key: `microsoft:${entry.account.id}`, kind: 'online', name: entry.account.name, id: entry.account.id });
     }
     for (const account of this.offlineAccounts) {
       accounts.push({ key: `offline:${account.id}`, kind: 'offline', name: account.username, id: account.id });
@@ -462,6 +470,7 @@ export class MinecraftAuthManager {
     if (mode === 'online') {
       this.activeKind = 'microsoft';
       this.mode = 'online';
+      if (!this.state && this.microsoftAccounts[0]) this.state = this.microsoftAccounts[0];
     } else {
       this.activeKind = 'offline';
       this.mode = 'offline';
@@ -474,6 +483,17 @@ export class MinecraftAuthManager {
 
   activateAccount(key) {
     if (key === 'microsoft') return this.setMode('online');
+    if (String(key).startsWith('microsoft:')) {
+      const id = String(key).slice('microsoft:'.length);
+      const account = this.microsoftAccounts.find((item) => item.account.id === id);
+      if (!account) throw new Error('That Microsoft account was not found.');
+      this.state = account;
+      this.activeKind = 'microsoft';
+      this.mode = 'online';
+      this.saveLocalConfig();
+      this.save();
+      return this.getState();
+    }
     if (String(key).startsWith('offline:')) {
       const id = String(key).slice('offline:'.length);
       const account = this.offlineAccounts.find((item) => item.id === id);
@@ -500,6 +520,15 @@ export class MinecraftAuthManager {
 
   removeAccount(key) {
     const value = String(key || '');
+    if (value.startsWith('microsoft:')) {
+      const id = value.slice('microsoft:'.length);
+      this.microsoftAccounts = this.microsoftAccounts.filter((account) => account.account.id !== id);
+      if (this.state?.account?.id === id) this.state = this.microsoftAccounts[0] || null;
+      this.pending = null;
+      this.save();
+      this.saveLocalConfig();
+      return this.getState();
+    }
     if (value.startsWith('offline:')) {
       const id = value.slice('offline:'.length);
       this.offlineAccounts = this.offlineAccounts.filter((account) => account.id !== id);
@@ -528,7 +557,7 @@ export class MinecraftAuthManager {
         }
       }
     } else {
-      throw new Error('Use Sign out to disconnect the Microsoft account.');
+      throw new Error('That Minecraft account was not found.');
     }
     this.saveLocalConfig();
     return this.getState();
@@ -602,7 +631,7 @@ export class MinecraftAuthManager {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'User-Agent': 'Sytronic-Runner/0.6.6',
+          'User-Agent': 'Sytronic-Runner/0.6.7',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: body === null ? undefined : JSON.stringify(body),
@@ -747,6 +776,9 @@ export class MinecraftAuthManager {
       refreshToken: result.token.refresh_token || '',
       fetchImpl: this.fetchImpl,
     });
+    const existingIndex = this.microsoftAccounts.findIndex((entry) => entry.account.id === state.account.id);
+    if (existingIndex >= 0) this.microsoftAccounts[existingIndex] = state;
+    else this.microsoftAccounts.push(state);
     this.state = state;
     this.pending = null;
     this.activeKind = 'microsoft';
@@ -774,6 +806,9 @@ export class MinecraftAuthManager {
         refreshToken: token.refresh_token || this.state.refreshToken,
         fetchImpl: this.fetchImpl,
       });
+      const existingIndex = this.microsoftAccounts.findIndex((entry) => entry.account.id === state.account.id);
+      if (existingIndex >= 0) this.microsoftAccounts[existingIndex] = state;
+      else this.microsoftAccounts.push(state);
       this.state = state;
       this.save();
       return { id: state.account.id, name: state.account.name, accessToken: state.accessToken, xuid: state.xuid || '' };
@@ -798,9 +833,12 @@ export class MinecraftAuthManager {
   }
 
   logout() {
-    this.state = null;
+    const activeId = this.state?.account?.id;
+    if (activeId) this.microsoftAccounts = this.microsoftAccounts.filter((entry) => entry.account.id !== activeId);
+    this.state = this.microsoftAccounts[0] || null;
     this.pending = null;
     this.save();
+    this.saveLocalConfig();
     return true;
   }
 }

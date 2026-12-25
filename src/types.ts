@@ -1,4 +1,4 @@
-export type LoaderType = '3dmigoto' | 'custom' | 'minecraft';
+export type LoaderType = '3dmigoto' | 'custom' | 'minecraft' | 'none';
 export type GameEdition = 'cn' | 'global' | 'unspecified';
 export type Page = 'overview' | 'library' | 'activity' | 'settings' | 'minecraftProfile';
 
@@ -47,6 +47,7 @@ export interface Mod {
   modId?: string;
   modLoaders?: string[];
   requiredMods?: string[];
+  modRequirements?: { id: string; range: string }[];
   mcVersion?: string;
 }
 
@@ -69,6 +70,7 @@ export interface Workspace {
     language: 'system' | 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
     autoConfigureD3dx: boolean;
     closeBehavior: 'ask' | 'tray' | 'exit';
+    gameLaunchBehavior: 'hide' | 'minimize' | 'keep';
   };
 }
 
@@ -258,6 +260,8 @@ export interface SytronicBridge {
 
   scanMinecraftVersions(gameDir: string): Promise<MinecraftVersionInfo[]>;
   importMinecraftMods(profileId: string, kind?: 'mod' | 'resourcepack' | 'shader'): Promise<ImportResult>;
+  importMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; added?: Mod[] }>;
+  exportMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; path?: string; files?: number }>;
   startMinecraftLogin(): Promise<MinecraftLoginPrompt>;
   pollMinecraftLogin(): Promise<MinecraftLoginPoll>;
   openMinecraftLogin(): Promise<boolean>;

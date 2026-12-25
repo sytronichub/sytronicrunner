@@ -88,6 +88,7 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
     try {
       const next = await window.sytronic.startMinecraftLogin();
       setPrompt(next);
+      await app.refresh();
     } catch (caught) {
       setError(app.cleanError(caught));
     } finally {
@@ -304,7 +305,7 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
               </option>
             ))}
           </select>
-          {activeKey.startsWith('offline:') || activeKey.startsWith('authlib:') ? (
+          {activeKey.startsWith('offline:') || activeKey.startsWith('authlib:') || activeKey.startsWith('microsoft:') ? (
             <button
               id="mc-account-remove"
               type="button"
@@ -315,6 +316,15 @@ export function MinecraftAccountPanel({ profile }: { profile: GameProfile }) {
               {t('minecraft.removeAccount')}
             </button>
           ) : null}
+          <button
+            id="mc-add-microsoft"
+            type="button"
+            className="btn btn-secondary btn-compact"
+            disabled={switchingAccount || busy || Boolean(prompt)}
+            onClick={() => void start()}
+          >
+            {t('minecraft.addMicrosoft')}
+          </button>
           <button
             id="mc-add-authlib"
             type="button"

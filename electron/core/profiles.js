@@ -102,12 +102,19 @@ export function buildProfileRecord(input, existing = null) {
 
   const exePath = requireExecutable(input.exePath, 'Game executable');
   const gameDir = path.dirname(exePath);
-  const loaderType = input.loaderType === '3dmigoto' ? '3dmigoto' : input.loaderType === 'custom' ? 'custom' : null;
+  const loaderType =
+    input.loaderType === '3dmigoto'
+      ? '3dmigoto'
+      : input.loaderType === 'custom'
+        ? 'custom'
+        : input.loaderType === 'none'
+          ? 'none'
+          : null;
   if (!loaderType) throw new Error('Choose how this profile should be launched.');
 
-  let loaderPath;
+  let loaderPath = '';
   let loaderArgs = '';
-  let modsDir;
+  let modsDir = '';
 
   if (loaderType === '3dmigoto') {
     const loaderDirInput =
@@ -116,7 +123,7 @@ export function buildProfileRecord(input, existing = null) {
     const loaderDir = requireAbsolute(loaderDirInput, 'Loader folder');
     loaderPath = findD3dxLoader(loaderDir);
     modsDir = path.resolve(loaderDir, 'Mods');
-  } else {
+  } else if (loaderType === 'custom') {
     loaderPath = requireExecutable(input.loaderPath, 'Launcher executable');
     if (!input.modsDir || !String(input.modsDir).trim()) {
       throw new Error('Choose the folder your launcher reads mods from.');
@@ -152,7 +159,9 @@ export function buildProfileRecord(input, existing = null) {
     id: existing?.id || makeId('game'),
     name,
     presetId,
-    loaderFamily: isSample ? 'SAMPLE' : preset?.loaderFamily || (loaderType === '3dmigoto' ? '3DMIGOTO' : 'CUSTOM'),
+    loaderFamily: isSample
+      ? 'SAMPLE'
+      : preset?.loaderFamily || (loaderType === '3dmigoto' ? '3DMIGOTO' : loaderType === 'none' ? 'DIRECT' : 'CUSTOM'),
     exePath,
     gameDir,
     loaderType,

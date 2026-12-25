@@ -122,7 +122,7 @@ try {
   await page.waitForSelector('.page--settings');
   await page.getByRole('radio', { name: 'Ask every time' }).click();
   await page.waitForFunction(
-    () => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent?.includes('Ask every time'),
+    () => document.querySelector('.close-behavior-control [role="radio"][aria-checked="true"]')?.textContent?.includes('Ask every time'),
   );
   assert.equal(await first.app.evaluate(() => globalThis.__sytronicTest.getCloseBehavior()), 'ask');
 

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import {
   analyzeEntries,
   parseModIni,
@@ -16,13 +17,16 @@ import { PRESETS } from './presets.js';
 import {
   buildMinecraftLaunch,
   clearMinecraftDeployment,
+  getMinecraftModDependencyReport,
   isMinecraftProfile,
+  minecraftBaseVersion,
   parseMinecraftModMetadata,
   parseMinecraftResourcePackMetadata,
   readMinecraftDeployment,
   stageMinecraftMods,
   validateMinecraftMods,
 } from './minecraft.js';
+import { downloadModrinthDependency } from './minecraft-dependencies.js';
 import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
 import {
   clampText,
@@ -33,7 +37,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.6', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.7', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -199,6 +203,9 @@ export class RunnerService extends EventEmitter {
   importModsFromEntries(profileId, entries) {
     const profile = this.profile(profileId);
     this.ensureNotRunning(profileId);
+    if (profile.loaderType === 'none') {
+      throw new Error('This profile only stores a game location. Add a launch method in Edit profile before importing mods.');
+    }
     const units = splitModUnits(entries);
     const added = [];
     const now = new Date().toISOString();
@@ -327,6 +334,7 @@ export class RunnerService extends EventEmitter {
           modId: contentKind === 'mod' ? metadata.modId || '' : '',
           modLoaders: contentKind === 'mod' ? metadata.loaders || [] : [],
           requiredMods: contentKind === 'mod' ? metadata.requiredMods || [] : [],
+          modRequirements: contentKind === 'mod' ? metadata.modRequirements || [] : [],
           mcVersion: contentKind === 'mod' ? metadata.mcVersion || '' : '',
           installedAt: now,
           source: 'local',
@@ -482,15 +490,205 @@ export class RunnerService extends EventEmitter {
     return this.attachRunningSession(profile, child, Date.now(), detail);
   }
 
+  modpackKind(filePath) {
+    const normalized = String(filePath || '').replace(/\\/g, '/');
+    if (/^(?:overrides\/)?mods\//.test(normalized)) return 'mod';
+    if (/^(?:overrides\/)?resourcepacks\//.test(normalized)) return 'resourcepack';
+    if (/^(?:overrides\/)?shaderpacks\//.test(normalized)) return 'shader';
+    return null;
+  }
+
+  async importMinecraftModpack(profileId, sourcePath) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Modrinth modpacks can only be imported into a Minecraft profile.');
+    this.ensureNotRunning(profileId);
+    if (path.extname(String(sourcePath || '')).toLowerCase() !== '.mrpack') throw new Error('Choose a Modrinth .mrpack file.');
+    let archive;
+    try {
+      archive = unzipSync(new Uint8Array(fs.readFileSync(sourcePath)));
+    } catch {
+      throw new Error('The selected .mrpack file could not be read.');
+    }
+    if (!archive['modrinth.index.json']) throw new Error('This .mrpack does not contain modrinth.index.json.');
+    let index;
+    try {
+      index = JSON.parse(Buffer.from(archive['modrinth.index.json']).toString('utf8'));
+    } catch {
+      throw new Error('The modpack index could not be read.');
+    }
+    if (index?.game && index.game !== 'minecraft') throw new Error('This modpack is not a Minecraft modpack.');
+    const baseVersion = minecraftBaseVersion(profile.minecraftDir, profile.minecraftVersion);
+    const targetVersion = index?.dependencies?.minecraft;
+    if (targetVersion && String(targetVersion) !== String(baseVersion)) {
+      throw new Error(`This modpack targets Minecraft ${targetVersion}, but the selected profile uses ${baseVersion}.`);
+    }
+    const units = [];
+    for (const [name, bytes] of Object.entries(archive)) {
+      if (name === 'modrinth.index.json' || name.endsWith('/')) continue;
+      const kind = this.modpackKind(name);
+      if (kind) units.push({ kind, fileName: path.basename(name), bytes: Buffer.from(bytes) });
+    }
+    for (const entry of Array.isArray(index?.files) ? index.files : []) {
+      const kind = this.modpackKind(entry?.path);
+      if (!kind) continue;
+      const url = String(entry?.downloads?.[0] || '');
+      if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
+      let response;
+      try {
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.7' }, signal: AbortSignal.timeout(60_000) });
+      } catch {
+        throw new Error('Could not download a file referenced by the modpack.');
+      }
+      if (!response.ok) throw new Error(`Could not download a modpack file (${response.status}).`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 256 * 1024 * 1024) throw new Error('A modpack file has an invalid size.');
+      units.push({ kind, fileName: path.basename(String(entry.path)), bytes });
+    }
+    if (units.length === 0) throw new Error('This modpack contains no mods, resource packs, or shader packs that Sytronic Runner can import.');
+    const tempDir = path.join(this.dataDir, 'modpack-temp');
+    fs.mkdirSync(tempDir, { recursive: true });
+    const added = [];
+    try {
+      for (const unit of units) {
+        const tempFile = path.join(tempDir, unit.fileName);
+        fs.writeFileSync(tempFile, unit.bytes);
+        const result = this.importMinecraftMods(profileId, [tempFile], unit.kind);
+        for (const mod of result.added) {
+          mod.enabled = true;
+          added.push(mod);
+        }
+        fs.rmSync(tempFile, { force: true });
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+    this.store.log('mod', 'Modpack imported', `${added.length} items from ${path.basename(sourcePath)} · ${profile.name}`);
+    this.store.save();
+    this.emitChanged();
+    return { added };
+  }
+
+  exportMinecraftModpack(profileId, destination) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Only Minecraft profiles can be exported as a Modrinth modpack.');
+    this.ensureNotRunning(profileId);
+    if (path.extname(String(destination || '')).toLowerCase() !== '.mrpack') destination = `${destination}.mrpack`;
+    const index = {
+      formatVersion: 1,
+      game: 'minecraft',
+      versionId: '1.0.0',
+      name: profile.name,
+      files: [],
+      dependencies: { minecraft: minecraftBaseVersion(profile.minecraftDir, profile.minecraftVersion) },
+    };
+    const archive = {};
+    const used = new Set();
+    let count = 0;
+    for (const mod of this.store.state.mods.filter((item) => item.profileId === profileId)) {
+      const kind = mod.minecraftKind || 'mod';
+      const fileName = String(mod.fileName || '');
+      if (!fileName) continue;
+      const source = path.join(this.dataDir, 'library', profileId, mod.id, fileName);
+      if (!fs.existsSync(source)) continue;
+      const folder = kind === 'resourcepack' ? 'resourcepacks' : kind === 'shader' ? 'shaderpacks' : 'mods';
+      let archiveName = `overrides/${folder}/${fileName}`;
+      let suffix = 1;
+      while (used.has(archiveName.toLowerCase())) {
+        const extension = path.extname(fileName);
+        archiveName = `overrides/${folder}/${path.basename(fileName, extension)}_${suffix}${extension}`;
+        suffix += 1;
+      }
+      used.add(archiveName.toLowerCase());
+      archive[archiveName] = new Uint8Array(fs.readFileSync(source));
+      count += 1;
+    }
+    archive['modrinth.index.json'] = strToU8(JSON.stringify(index, null, 2));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, zipSync(archive));
+    this.store.log('mod', 'Modpack exported', `${count} items · ${profile.name} · ${path.basename(destination)}`);
+    this.store.save();
+    this.emitChanged();
+    return { path: destination, files: count };
+  }
+
+  async resolveMinecraftMissingMods(profile) {
+    let report = getMinecraftModDependencyReport({
+      profile,
+      mods: this.store.state.mods.filter((mod) => mod.profileId === profile.id),
+      dataDir: this.dataDir,
+    });
+    if (report.missing.length === 0) return report;
+    const tried = new Set();
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const missing = report.missing.find((entry) => !tried.has(entry.id));
+      if (!missing) break;
+      tried.add(missing.id);
+      const existing = this.store.state.mods.find(
+        (mod) => mod.profileId === profile.id && (mod.minecraftKind || 'mod') === 'mod' && mod.modId === missing.id,
+      );
+      if (existing) {
+        if (!existing.enabled) {
+          existing.enabled = true;
+          this.store.save();
+          this.store.log('mod', 'Dependency enabled', `${existing.name} · required by ${missing.by}`);
+          this.emitChanged();
+        }
+      } else {
+        const found = await downloadModrinthDependency({
+          modId: missing.id,
+          range: missing.range,
+          loader: report.loader,
+          gameVersion: report.baseVersion,
+        });
+        if (!found) continue;
+        const tempDir = path.join(this.dataDir, 'dependency-temp');
+        const tempFile = path.join(tempDir, path.basename(found.filename));
+        fs.mkdirSync(tempDir, { recursive: true });
+        fs.writeFileSync(tempFile, found.bytes);
+        try {
+          const imported = this.importMinecraftMods(profile.id, [tempFile], 'mod');
+          const mod = imported.added[0];
+          if (mod) {
+            mod.enabled = true;
+            this.store.save();
+            this.store.log(
+              'mod',
+              'Dependency downloaded',
+              `${mod.name} · ${found.versionNumber} · required by ${missing.by} · Modrinth`,
+            );
+            this.emitChanged();
+          }
+        } catch {
+          /* the final validation reports the unresolved dependency */
+        } finally {
+          fs.rmSync(tempFile, { force: true });
+          try {
+            fs.rmdirSync(tempDir);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      report = getMinecraftModDependencyReport({
+        profile,
+        mods: this.store.state.mods.filter((mod) => mod.profileId === profile.id),
+        dataDir: this.dataDir,
+      });
+    }
+    return report;
+  }
+
   async launchMinecraftProfile(profile, options = {}) {
     if (!options.minecraftSession) {
       throw new Error('Sign in with a Microsoft account that owns Minecraft: Java Edition first.');
     }
     const clean = Boolean(options.clean);
-    const profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
+    let profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
     if (!clean) {
-      const issues = validateMinecraftMods({ profile, mods: profileMods, dataDir: this.dataDir });
-      if (issues.length > 0) throw new Error(`Minecraft MOD check failed: ${issues.join(' ')}`);
+      let report = getMinecraftModDependencyReport({ profile, mods: profileMods, dataDir: this.dataDir });
+      if (report.missing.length > 0) report = await this.resolveMinecraftMissingMods(profile);
+      if (report.issues.length > 0) throw new Error(`Minecraft MOD check failed: ${report.issues.join(' ')}`);
+      profileMods = this.store.state.mods.filter((mod) => mod.profileId === profile.id);
     }
     let staged = { staged: 0, mode: 'none' };
     if (clean) {
@@ -523,6 +721,17 @@ export class RunnerService extends EventEmitter {
     if (isMinecraftProfile(profile)) return this.launchMinecraftProfile(profile, options);
     if (!exists(profile.exePath)) {
       throw new Error('The game executable could not be found. Edit the profile and update its game path.');
+    }
+
+    if (profile.loaderType === 'none') {
+      const result = await this.spawnTracked(
+        profile,
+        profile.exePath,
+        [],
+        path.dirname(profile.exePath),
+        `${profile.name} · direct launch · launch method not added`,
+      );
+      return { ...result, staged: 0, mode: 'vanilla' };
     }
 
     if (options.clean) {
@@ -589,6 +798,12 @@ export class RunnerService extends EventEmitter {
     if (LANGUAGE_SETTINGS.includes(patch?.language)) {
       if (this.store.state.settings.language !== patch.language) {
         this.store.state.settings.language = patch.language;
+        changed = true;
+      }
+    }
+    if (['hide', 'minimize', 'keep'].includes(patch?.gameLaunchBehavior)) {
+      if (this.store.state.settings.gameLaunchBehavior !== patch.gameLaunchBehavior) {
+        this.store.state.settings.gameLaunchBehavior = patch.gameLaunchBehavior;
         changed = true;
       }
     }

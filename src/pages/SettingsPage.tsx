@@ -22,10 +22,12 @@ export function SettingsPage() {
   const { data, t } = app;
   const [savingAuto, setSavingAuto] = useState(false);
   const [savingClose, setSavingClose] = useState(false);
+  const [savingLaunchWindow, setSavingLaunchWindow] = useState(false);
   const [savingLanguage, setSavingLanguage] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' });
   const autoConfigure = data.workspace.settings.autoConfigureD3dx;
   const closeBehavior = data.workspace.settings.closeBehavior;
+  const gameLaunchBehavior = data.workspace.settings.gameLaunchBehavior;
   const languageSetting = data.workspace.settings.language;
   const systemLanguage = data.runtime.systemLanguage;
   const profileCount = data.workspace.profiles.length;
@@ -86,6 +88,15 @@ export function SettingsPage() {
       { errorTitle: t('settings.languageError') },
     );
     setSavingLanguage(false);
+  };
+
+  const changeGameLaunchBehavior = async (next: 'hide' | 'minimize' | 'keep') => {
+    if (savingLaunchWindow || next === gameLaunchBehavior) return;
+    setSavingLaunchWindow(true);
+    await app.run(() => window.sytronic.updateSettings({ gameLaunchBehavior: next }), {
+      errorTitle: t('settings.launchWindowError'),
+    });
+    setSavingLaunchWindow(false);
   };
 
   const checkUpdates = async () => {
@@ -169,6 +180,12 @@ export function SettingsPage() {
     { value: 'exit', label: t('settings.closeExit'), help: t('settings.closeExitHelp') },
   ] as const;
   const currentCloseHelp = closeOptions.find((option) => option.value === closeBehavior)?.help || '';
+  const gameLaunchOptions = [
+    { value: 'hide', label: t('settings.launchWindowHide'), help: t('settings.launchWindowHideHelp') },
+    { value: 'minimize', label: t('settings.launchWindowMinimize'), help: t('settings.launchWindowMinimizeHelp') },
+    { value: 'keep', label: t('settings.launchWindowKeep'), help: t('settings.launchWindowKeepHelp') },
+  ] as const;
+  const currentGameLaunchHelp = gameLaunchOptions.find((option) => option.value === gameLaunchBehavior)?.help || '';
   const downloadPercent =
     (updateState.status === 'downloading' || updateState.status === 'paused') && updateState.total
       ? Math.min(100, Math.max(0, Math.round((updateState.received / updateState.total) * 100)))
@@ -244,6 +261,30 @@ export function SettingsPage() {
           {!autoConfigure ? (
             <div className="settings-callout">{t('settings.manual')}</div>
           ) : null}
+          <div className="settings-rule" />
+          <div className="setting-block">
+            <div className="setting-copy">
+              <strong>{t('settings.launchWindowTitle')}</strong>
+              <p>{t('settings.launchWindowBody')}</p>
+            </div>
+            <div className="segmented segmented--wide game-launch-behavior-control" role="radiogroup" aria-label={t('settings.launchWindowTitle')}>
+              {gameLaunchOptions.map((option) => (
+                <button
+                  key={option.value}
+                  id={`game-launch-behavior-${option.value}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={gameLaunchBehavior === option.value}
+                  className={gameLaunchBehavior === option.value ? 'is-selected' : ''}
+                  disabled={savingLaunchWindow}
+                  onClick={() => void changeGameLaunchBehavior(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <p className="field-help">{currentGameLaunchHelp}</p>
+          </div>
           <div className="settings-rule" />
           <div className="setting-block">
             <div className="setting-copy">

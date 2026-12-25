@@ -36,7 +36,7 @@ Repository: [sytronichub/sytronicrunner](https://github.com/sytronichub/sytronic
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.6-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.7-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -132,6 +132,12 @@ Only Sytronic-managed entries recorded in `deploy/<profile>.json` are cleaned up
 
 While a profile is running, its profile and mod controls are locked. Close the game first if you need to change them.
 
+
+- **Launch method not added:** regular game profiles can choose **Do not add yet** as their launch method. Only the game executable/location is required; the game can already be launched directly from Overview. Add a 3DMigoto or custom launcher later by editing the profile. MOD importing is disabled until a launch method is added.
+- **Window behavior on launch:** Settings → When a game launches offers **Hide launcher (default)**, **Minimize window**, or **Keep window visible**. When the launched game process exits (and no other game is still running), a hidden/minimized launcher is shown and focused again.
+- **Dependencies & Modrinth modpacks:** MOD metadata now stores dependency version ranges (Fabric/Quilt semver-ish, Maven intervals for Forge/NeoForge); launch checks report version mismatches. Missing required MODs are automatically looked up on Modrinth by mod id + loader + Minecraft version + range, downloaded, imported, and armed before launching. **Import/Export Modrinth `.mrpack`** is available in the Minecraft Add mods dialog; import includes overrides and referenced files and requires a matching Minecraft base version.
+- **Shader auto-enable:** enabled managed shader packs are written to `config/iris.properties` (`shaderPack`, `enableShaders=true`) and `optionsshaders.txt` (`shaderPack=...`); clearing the pack or clean launch removes only managed values.
+
 ## Clean launch
 
 Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher profiles, Sytronic Runner clears its managed staging and starts the profile's game executable directly, without the loader, loader arguments, or MODs. For Minecraft, it removes its own staged JARs and launches the vanilla parent version of the selected version/mod base. Your own mods already in a game folder are never deleted.
@@ -164,7 +170,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.6` matches the `v0.6.6` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.7` matches the `v0.6.7` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -275,7 +281,7 @@ tests/
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
-  minecraft.test.mjs      19 Minecraft auth-chain/multi-account/authlib/launch-argument/JAR/pack staging/online-downloader/Fabric/LiteLoader/Java-download/isolation/MOD-validation tests
+  minecraft.test.mjs      24 Minecraft auth-chain/multi-account/authlib/launch-argument/JAR/pack staging/online-downloader/Fabric/LiteLoader/Java-download/isolation/MOD-validation tests
   ui-smoke.mjs            Real Electron end-to-end local-only test
   tray-smoke.mjs          Tray menu, close prompt, Remember choice, silent modes, tray Exit
   i18n-ui-smoke.mjs       System language detection + manual switching through all five languages

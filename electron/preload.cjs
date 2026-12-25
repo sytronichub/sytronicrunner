@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('sytronic', {
   pauseMinecraftDownload: () => invoke('minecraft:pause-download'),
   downloadMatchingJava: (input) => invoke('minecraft:download-java', input),
   importMinecraftMods: (profileId, kind) => invoke('dialog:pick-minecraft-mods', profileId, kind),
+  importMinecraftModpack: (profileId) => invoke('dialog:import-minecraft-modpack', profileId),
+  exportMinecraftModpack: (profileId) => invoke('dialog:export-minecraft-modpack', profileId),
   startMinecraftLogin: () => invoke('minecraft:login-start'),
   pollMinecraftLogin: () => invoke('minecraft:login-poll'),
   openMinecraftLogin: () => invoke('minecraft:open-login'),

@@ -72,6 +72,7 @@ let helperPath = null;
 let systemLanguage = 'en';
 let rendererReady = false;
 let minecraftAuth = null;
+let launcherAwayForGame = false;
 
 function syncMinecraftAuthState() {
   if (!minecraftAuth || !service) return;
@@ -124,6 +125,25 @@ function showMainWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function applyGameLaunchWindowBehavior() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const behavior = store?.state?.settings?.gameLaunchBehavior || 'hide';
+  if (behavior === 'hide') {
+    launcherAwayForGame = true;
+    mainWindow.hide();
+  } else if (behavior === 'minimize') {
+    launcherAwayForGame = true;
+    mainWindow.minimize();
+  }
+}
+
+function restoreLauncherAfterGameExit() {
+  if (!launcherAwayForGame) return;
+  if (service && service.running.size > 0) return;
+  launcherAwayForGame = false;
+  showMainWindow();
 }
 
 function copyResourceToData(relativeSource, relativeDestination) {
@@ -412,6 +432,27 @@ function registerIpc() {
     return service.importMinecraftMods(profileId, result.filePaths, contentKind);
   });
 
+  handle('dialog:import-minecraft-modpack', async (profileId) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import Modrinth modpack',
+      properties: ['openFile'],
+      filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return { cancelled: true };
+    return service.importMinecraftModpack(profileId, result.filePaths[0]);
+  });
+
+  handle('dialog:export-minecraft-modpack', async (profileId) => {
+    const profile = service.profile(profileId);
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Modrinth modpack',
+      defaultPath: `${String(profile.name || 'Minecraft').replace(/[<>:"/\\|?*]/g, '_')}.mrpack`,
+      filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
+    });
+    if (result.canceled || !result.filePath) return { cancelled: true };
+    return service.exportMinecraftModpack(profileId, result.filePath);
+  });
+
   handle('minecraft:scan', (gameDir) => listMinecraftVersions(gameDir));
 
   handle('minecraft:manifest', () => fetchMinecraftManifest());
@@ -676,9 +717,13 @@ function registerIpc() {
       const session = await minecraftAuth.ensureSession();
       if (minecraftAuth.getMode() === 'authlib') session.authlibJar = await ensureAuthlibInjector({ dataDir });
       syncMinecraftAuthState();
-      return service.launchProfile(profileId, { ...(options || {}), minecraftSession: session });
+      const result = await service.launchProfile(profileId, { ...(options || {}), minecraftSession: session });
+      applyGameLaunchWindowBehavior();
+      return result;
     }
-    return service.launchProfile(profileId, options || {});
+    const result = await service.launchProfile(profileId, options || {});
+    applyGameLaunchWindowBehavior();
+    return result;
   });
 
   handle('settings:update', (patch) => service.updateSettings(patch || {}));
@@ -927,6 +972,9 @@ async function start() {
   service.on('changed', () => {
     broadcast();
     updateTrayMenu();
+  });
+  service.on('launch-exit', () => {
+    restoreLauncherAfterGameExit();
   });
 
   registerIpc();

@@ -1,7 +1,7 @@
 {
   "name": "sytronic-runner",
   "productName": "Sytronic Runner",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "private": true,
   "description": "A local-first mod launcher for anime games.",
   "type": "module",

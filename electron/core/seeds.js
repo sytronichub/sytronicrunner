@@ -74,7 +74,7 @@ export function createSeedWorkspace({ dataDir, resourcesDir }) {
     activeProfileId: profile.id,
     profiles: [profile],
     mods,
-    settings: { language: 'system', autoConfigureD3dx: true, closeBehavior: 'ask' },
+    settings: { language: 'system', autoConfigureD3dx: true, closeBehavior: 'ask', gameLaunchBehavior: 'hide' },
     activity: [
       activity('act_seed_launch', 'launch', 'Session closed', 'Starlit Echo · sample run · 5s', hoursAgo(3)),
       activity('act_seed_armed', 'mod', 'Mods armed', '4 of 6 mods ready for Starlit Echo', hoursAgo(3.01)),

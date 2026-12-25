@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { unzipSync } from 'fflate';
+import { versionSatisfies } from './minecraft-dependencies.js';
 
 export const MINECRAFT_PRESET_ID = 'minecraft';
 
@@ -569,6 +570,46 @@ function updateManagedResourcePackOptions(gameDir, removeNames = [], addNames = 
   }
 }
 
+function updateShaderConfigFile(filePath, removeNames = [], addNames = [], iris = false) {
+  if (removeNames.length === 0 && addNames.length === 0) return;
+  let lines = [];
+  try {
+    if (fs.existsSync(filePath)) lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  } catch {
+    return;
+  }
+  const find = (key) => lines.findIndex((line) => line.trim().startsWith(`${key}=`));
+  const set = (key, value) => {
+    const index = find(key);
+    if (index >= 0) lines[index] = `${key}=${value}`;
+    else {
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+      lines.push(`${key}=${value}`, '');
+    }
+  };
+  const currentIndex = find('shaderPack');
+  const current = currentIndex >= 0 ? lines[currentIndex].slice(lines[currentIndex].indexOf('=') + 1).trim() : '';
+  if (removeNames.length > 0 && removeNames.includes(current)) {
+    set('shaderPack', '');
+    if (iris) set('enableShaders', 'false');
+  }
+  if (addNames.length > 0) {
+    set('shaderPack', addNames[0]);
+    if (iris) set('enableShaders', 'true');
+  }
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, lines.join('\n'), 'utf8');
+  } catch {
+    /* shader config is best-effort; the pack file is still staged */
+  }
+}
+
+function updateManagedShaderConfigs(gameDir, removeNames = [], addNames = []) {
+  updateShaderConfigFile(path.join(gameDir, 'config', 'iris.properties'), removeNames, addNames, true);
+  updateShaderConfigFile(path.join(gameDir, 'optionsshaders.txt'), removeNames, addNames, false);
+}
+
 export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = null) {
   const root = minecraftGameDirectory(profile) || profile.minecraftDir || '';
   const groups = readMinecraftDeployment(dataDir, profile.id);
@@ -593,6 +634,7 @@ export function clearMinecraftDeployment(dataDir, profile, modsDirOverride = nul
     }
   }
   if (groups.resourcepacks?.length) updateManagedResourcePackOptions(root, groups.resourcepacks, []);
+  if (groups.shaderpacks?.length) updateManagedShaderConfigs(root, groups.shaderpacks, []);
   fs.rmSync(deploymentFile(dataDir, profile.id), { force: true });
   return removed;
 }
@@ -621,6 +663,7 @@ export function stageMinecraftMods({ dataDir, profile, mods }) {
   fs.mkdirSync(path.dirname(deploymentFile(dataDir, profile.id)), { recursive: true });
   fs.writeFileSync(deploymentFile(dataDir, profile.id), JSON.stringify({ groups }, null, 2));
   if (groups.resourcepacks.length) updateManagedResourcePackOptions(gameDir, [], groups.resourcepacks);
+  if (groups.shaderpacks.length) updateManagedShaderConfigs(gameDir, [], groups.shaderpacks);
   return { staged: Object.values(groups).reduce((sum, list) => sum + list.length, 0), mode: 'copied' };
 }
 
@@ -634,6 +677,7 @@ export function parseMinecraftResourcePackMetadata(buffer, fileName = '') {
     modId: '',
     loaders: [],
     requiredMods: [],
+    modRequirements: [],
     mcVersion: '',
   };
   try {
@@ -695,6 +739,10 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
         modId: String(data.id || '').slice(0, 80),
         loaders: ['fabric'],
         requiredMods: Object.keys(depends).filter((id) => !builtins.has(id)).slice(0, 60),
+        modRequirements: Object.entries(depends)
+          .filter(([id]) => !builtins.has(id))
+          .map(([id, range]) => ({ id, range: Array.isArray(range) ? range.join(' ') : String(range || '') }))
+          .slice(0, 60),
         mcVersion: typeof depends.minecraft === 'string' ? depends.minecraft.slice(0, 80) : '',
       };
     } catch {
@@ -727,6 +775,13 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
         modId: String(data.id || '').slice(0, 80),
         loaders: ['quilt'],
         requiredMods: dependEntries.map((dependency) => dependency.id).filter((id) => !builtins.has(id)).slice(0, 60),
+        modRequirements: dependEntries
+          .filter((dependency) => !builtins.has(dependency.id))
+          .map((dependency) => ({
+            id: dependency.id,
+            range: Array.isArray(dependency.versions) ? dependency.versions.join(' ') : String(dependency.versions || ''),
+          }))
+          .slice(0, 60),
         mcVersion: String(dependEntries.find((dependency) => dependency.id === 'minecraft')?.versions || '').slice(0, 80),
       };
     } catch {
@@ -746,6 +801,7 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
     const name = first('displayName') || fallback.name;
     const builtins = new Set(['forge', 'neoforge', 'minecraft', 'fml', 'javafml', 'lowcodefml']);
     const requiredMods = [];
+    const requirements = [];
     let mcVersion = '';
     const dependencyBlock = /\[\[dependencies\.[^\]]+\]\]([\s\S]*?)(?=\n\[\[|$)/g;
     for (const match of tomlText.matchAll(dependencyBlock)) {
@@ -756,7 +812,10 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
         mcVersion = /^\s*versionRange\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || mcVersion;
         continue;
       }
-      if (!builtins.has(id) && /^\s*mandatory\s*=\s*true\b/im.test(block)) requiredMods.push(id);
+      if (!builtins.has(id) && /^\s*mandatory\s*=\s*true\b/im.test(block)) {
+        requiredMods.push(id);
+        requirements.push({ id, range: /^\s*versionRange\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || '' });
+      }
     }
     return {
       name: String(name).slice(0, 80),
@@ -766,6 +825,7 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
       modId: String(first('modId') || '').slice(0, 80),
       loaders: neoForgeText ? ['neoforge'] : ['forge', 'neoforge'],
       requiredMods: [...new Set(requiredMods)].slice(0, 60),
+      modRequirements: requirements.slice(0, 60),
       mcVersion: String(mcVersion).slice(0, 80),
     };
   }
@@ -783,6 +843,7 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
           modId: String(data.modid || '').slice(0, 80),
           loaders: ['forge'],
           requiredMods: Array.isArray(data.requiredMods) ? data.requiredMods.map(String).slice(0, 60) : [],
+          modRequirements: [],
           mcVersion: String(data.mcversion || '').slice(0, 80),
         };
       }
@@ -806,18 +867,34 @@ const LOADER_COMPATIBILITY = {
  * missing required MOD IDs. Version-range resolving is intentionally not
  * claimed here.
  */
-export function validateMinecraftMods({ profile, mods, dataDir }) {
-  const enabled = (mods || []).filter((mod) => mod.enabled && (mod.minecraftKind || 'mod') === 'mod');
-  if (enabled.length === 0) return [];
-  const installDir = path.resolve(String(profile.minecraftDir || ''));
-  let loader = 'vanilla';
+export function minecraftBaseVersion(gameDir, versionId) {
   try {
-    loader = detectLoader(profile.minecraftVersion, loadVersion(installDir, profile.minecraftVersion));
+    return resolveChain(gameDir, versionId)[0]?.id || versionId;
   } catch {
-    return ['The selected Minecraft version could not be read.'];
+    return versionId;
   }
-  if (loader === 'vanilla') {
-    return ['Mods are armed, but the selected Minecraft version is vanilla. Choose a Fabric, Quilt, Forge, or NeoForge mod base or disarm the mods.'];
+}
+
+export function getMinecraftModDependencyReport({ profile, mods, dataDir }) {
+  const report = {
+    loader: 'vanilla',
+    baseVersion: minecraftBaseVersion(profile.minecraftDir, profile.minecraftVersion),
+    issues: [],
+    missing: [],
+    mismatched: [],
+  };
+  const enabled = (mods || []).filter((mod) => mod.enabled && (mod.minecraftKind || 'mod') === 'mod');
+  if (enabled.length === 0) return report;
+  const installDir = path.resolve(String(profile.minecraftDir || ''));
+  try {
+    report.loader = detectLoader(profile.minecraftVersion, loadVersion(installDir, profile.minecraftVersion));
+  } catch {
+    report.issues.push('The selected Minecraft version could not be read.');
+    return report;
+  }
+  if (report.loader === 'vanilla') {
+    report.issues.push('Mods are armed, but the selected Minecraft version is vanilla. Choose a Fabric, Quilt, Forge, or NeoForge mod base or disarm the mods.');
+    return report;
   }
   const enriched = enabled.map((mod) => {
     if (Array.isArray(mod.modLoaders) && mod.modLoaders.length > 0) return mod;
@@ -831,16 +908,38 @@ export function validateMinecraftMods({ profile, mods, dataDir }) {
       return mod;
     }
   });
-  const present = new Set(enriched.map((mod) => mod.modId).filter(Boolean));
-  const errors = [];
+  const presentById = new Map();
+  for (const mod of enriched) {
+    if (!mod.modId) continue;
+    if (!presentById.has(mod.modId)) presentById.set(mod.modId, []);
+    presentById.get(mod.modId).push(mod);
+  }
   for (const mod of enriched) {
     const declared = Array.isArray(mod.modLoaders) ? mod.modLoaders : [];
-    if (declared.length > 0 && !declared.some((family) => LOADER_COMPATIBILITY[loader]?.has(family))) {
-      errors.push(`${mod.name} is for ${declared.join('/')} and cannot load on ${loader}.`);
+    if (declared.length > 0 && !declared.some((family) => LOADER_COMPATIBILITY[report.loader]?.has(family))) {
+      report.issues.push(`${mod.name} is for ${declared.join('/')} and cannot load on ${report.loader}.`);
     }
-    for (const dependency of mod.requiredMods || []) {
-      if (!present.has(dependency)) errors.push(`${mod.name} needs a missing required MOD: ${dependency}.`);
+    const requirements = Array.isArray(mod.modRequirements) && mod.modRequirements.length > 0
+      ? mod.modRequirements
+      : (mod.requiredMods || []).map((id) => ({ id, range: '' }));
+    for (const requirement of requirements) {
+      const candidates = presentById.get(requirement.id) || [];
+      if (candidates.length === 0) {
+        report.missing.push({ id: requirement.id, by: mod.name, range: requirement.range || '' });
+        report.issues.push(`${mod.name} needs a missing required MOD: ${requirement.id}.`);
+        continue;
+      }
+      if (requirement.range && !candidates.some((candidate) => versionSatisfies(candidate.version || '', requirement.range))) {
+        const versions = [...new Set(candidates.map((candidate) => candidate.version || '(unknown)'))];
+        report.mismatched.push({ id: requirement.id, by: mod.name, range: requirement.range, versions });
+        report.issues.push(`${mod.name} requires ${requirement.id} ${requirement.range}, but the armed version ${versions.join(', ')} does not satisfy it.`);
+      }
     }
   }
-  return [...new Set(errors)];
+  report.issues = [...new Set(report.issues)];
+  return report;
+}
+
+export function validateMinecraftMods(input) {
+  return getMinecraftModDependencyReport(input).issues;
 }

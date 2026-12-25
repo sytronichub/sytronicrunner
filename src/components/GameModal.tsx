@@ -411,9 +411,13 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       };
       if (form.loaderType === '3dmigoto') {
         payload.loaderDir = form.loaderDir;
-      } else {
+      } else if (form.loaderType === 'custom') {
         payload.loaderPath = form.loaderPath;
         payload.modsDir = form.modsDir;
+      } else {
+        payload.loaderPath = '';
+        payload.loaderArgs = '';
+        payload.modsDir = '';
       }
     }
     try {
@@ -989,7 +993,16 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
             >
               {t('game.loaderCustom')}
             </button>
+            <button
+              type="button"
+              className={form.loaderType === 'none' ? 'is-selected' : ''}
+              aria-pressed={form.loaderType === 'none'}
+              onClick={() => changeLoaderType('none')}
+            >
+              {t('game.loaderNone')}
+            </button>
           </div>
+          {form.loaderType === 'none' ? <p className="field-help">{t('game.loaderNoneHelp')}</p> : null}
         </div>
 
         {form.loaderType === '3dmigoto' ? (

@@ -63,6 +63,9 @@ export function normalizeWorkspace(input) {
   } else if (['ask', 'tray', 'exit'].includes(input?.settings?.closeBehavior)) {
     closeBehavior = input.settings.closeBehavior;
   }
+  const gameLaunchBehavior = ['hide', 'minimize', 'keep'].includes(input?.settings?.gameLaunchBehavior)
+    ? input.settings.gameLaunchBehavior
+    : 'hide';
 
   return {
     version: 5,
@@ -78,6 +81,7 @@ export function normalizeWorkspace(input) {
       language: normalizedLanguage,
       autoConfigureD3dx: input?.settings?.autoConfigureD3dx !== false,
       closeBehavior,
+      gameLaunchBehavior,
     },
   };
 }
@@ -104,6 +108,7 @@ export class WorkspaceStore {
         'downloads' in existing ||
         'sources' in existing ||
         !['ask', 'tray', 'exit'].includes(existing?.settings?.closeBehavior) ||
+        !['hide', 'minimize', 'keep'].includes(existing?.settings?.gameLaunchBehavior) ||
         !LANGUAGE_SETTINGS.includes(existing?.settings?.language)
       ) {
         this.save();
