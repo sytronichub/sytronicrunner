@@ -63,7 +63,7 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const handleMinecraftModpack = async (action: 'import' | 'export') => {
+  const handleMinecraftModpack = async (action: 'import' | 'export' | 'hmcl-export' | 'curseforge-export' | 'mcbbs-export') => {
     if (busy) return;
     setBusy('modpack');
     try {
@@ -76,12 +76,36 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
           t('toast.modsImportedDetail', { name: profile.name }),
           'success',
         );
-      } else {
+      } else if (action === 'export') {
         const result = await window.sytronic.exportMinecraftModpack(profile.id);
         if (result.cancelled) return;
         app.toast(
           t('toast.modpackExported'),
           t('toast.modpackExportedDetail', { count: result.files ?? 0, name: profile.name }),
+          'success',
+        );
+      } else if (action === 'hmcl-export') {
+        const result = await window.sytronic.exportHmclModpack(profile.id);
+        if (result.cancelled) return;
+        app.toast(
+          t('toast.modpackExported'),
+          t('toast.hmclPackExportedDetail', { count: result.files ?? 0, name: profile.name }),
+          'success',
+        );
+      } else if (action === 'curseforge-export') {
+        const result = await window.sytronic.exportCurseForgeModpack(profile.id);
+        if (result.cancelled) return;
+        app.toast(
+          t('toast.modpackExported'),
+          t('toast.curseforgePackExportedDetail', { count: result.files ?? 0, name: profile.name }),
+          'success',
+        );
+      } else {
+        const result = await window.sytronic.exportMcbbsModpack(profile.id);
+        if (result.cancelled) return;
+        app.toast(
+          t('toast.modpackExported'),
+          t('toast.mcbbsPackExportedDetail', { count: result.files ?? 0, name: profile.name }),
           'success',
         );
       }
@@ -155,6 +179,36 @@ export function AddModsModal({ onClose }: { onClose: () => void }) {
             </span>
             <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
           </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void handleMinecraftModpack('hmcl-export')}>
+            <span className="choice-icon">
+              <Upload size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.hmclExportTitle')}</strong>
+              <span>{t('addMods.hmclExportBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void handleMinecraftModpack('curseforge-export')}>
+            <span className="choice-icon">
+              <Upload size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.curseforgeExportTitle')}</strong>
+              <span>{t('addMods.curseforgeExportBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
+          <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => void handleMinecraftModpack('mcbbs-export')}>
+            <span className="choice-icon">
+              <Upload size={19} />
+            </span>
+            <span className="choice-copy">
+              <strong>{t('addMods.mcbbsExportTitle')}</strong>
+              <span>{t('addMods.mcbbsExportBody')}</span>
+            </span>
+            <span className="choice-tail">{busy === 'modpack' ? <Spinner size={16} /> : <ArrowRight size={16} />}</span>
+          </button>
           <button type="button" className="choice-card" disabled={Boolean(busy)} onClick={() => setBrowserOpen(true)}>
             <span className="choice-icon">
               <Search size={19} />
@@ -213,13 +267,18 @@ function ModrinthBrowser({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updating, setUpdating] = useState<string | null>(null);
+  const [updates, setUpdates] = useState<Array<{ id: string; name: string; projectId: string; projectType: 'mod' | 'resourcepack' | 'shader'; currentVersion: string; latestVersion: string; enabled: boolean }> | null>(null);
+  const [projectType, setProjectType] = useState<'mod' | 'resourcepack' | 'shader' | 'modpack'>('mod');
   const supported = Boolean(context && ['fabric', 'quilt', 'forge', 'neoforge'].includes(context.loader));
+  const modBlocked = (projectType === 'mod' || projectType === 'modpack') && Boolean(context) && !supported;
 
-  const load = async (value: string, loader: string, gameVersion: string) => {
+  const load = async (value: string, loader: string, gameVersion: string, type: 'mod' | 'resourcepack' | 'shader' | 'modpack' = projectType) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await window.sytronic.searchModrinth({ query: value, loader, gameVersion, limit: 12 });
+      const response = await window.sytronic.searchModrinth({ query: value, loader, gameVersion, projectType: type, limit: 12 });
       setResults(response.hits);
     } catch (caught) {
       setResults([]);
@@ -251,17 +310,55 @@ function ModrinthBrowser({
     };
   }, [profile.id]);
 
+  useEffect(() => {
+    if (!context) return;
+    if ((projectType === 'mod' || projectType === 'modpack') && !['fabric', 'quilt', 'forge', 'neoforge'].includes(context.loader)) {
+      setResults([]);
+      setError(null);
+      return;
+    }
+    void load(query, context.loader, context.gameVersion, projectType);
+  }, [projectType]);
+
   const install = async (hit: ModrinthSearchHit) => {
     if (installing) return;
     setInstalling(hit.projectId);
     try {
-      await window.sytronic.installModrinthMod(profile.id, hit.projectId);
-      app.toast(t('toast.modInstalled'), t('toast.modInstalledDetail', { name: hit.title }), 'success');
+      await window.sytronic.installModrinthMod(profile.id, hit.projectId, projectType);
+      app.toast(t('toast.onlineContentInstalled'), t('toast.onlineContentInstalledDetail', { name: hit.title }), 'success');
       onClose();
     } catch (caught) {
       app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
     } finally {
       setInstalling(null);
+    }
+  };
+
+  const checkUpdates = async () => {
+    if (checkingUpdates || installing || updating) return;
+    setCheckingUpdates(true);
+    try {
+      const result = await window.sytronic.checkMinecraftContentUpdates(profile.id);
+      setUpdates(result.updates);
+      app.toast(t('addMods.updatesChecked'), t('addMods.updatesCheckedDetail', { count: result.updates.length }), result.updates.length > 0 ? 'success' : 'neutral');
+    } catch (caught) {
+      app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const applyUpdate = async (update: { id: string; name: string; projectId: string; projectType: 'mod' | 'resourcepack' | 'shader' }) => {
+    if (updating || installing) return;
+    setUpdating(update.id);
+    try {
+      await window.sytronic.installModrinthMod(profile.id, update.projectId, update.projectType);
+      app.toast(t('toast.onlineContentInstalled'), t('toast.onlineContentInstalledDetail', { name: update.name }), 'success');
+      setUpdates((current) => current?.filter((entry) => entry.id !== update.id) ?? []);
+    } catch (caught) {
+      app.toast(t('toast.importFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setUpdating(null);
     }
   };
 
@@ -271,9 +368,45 @@ function ModrinthBrowser({
         <button type="button" id="modrinth-back" className="btn btn-secondary btn-compact" onClick={onBack}>
           {t('addMods.modrinthBack')}
         </button>
-        {context ? <span className="modrinth-context">{context.loader} · {context.gameVersion}</span> : null}
+        <div className="modrinth-toolbar-right">
+          {context ? <span className="modrinth-context">{projectType === 'mod' || projectType === 'modpack' ? `${context.loader} · ` : ''}{context.gameVersion}</span> : null}
+          <button type="button" id="modrinth-check-updates" className="btn btn-secondary btn-compact" disabled={checkingUpdates || Boolean(installing) || Boolean(updating)} onClick={() => void checkUpdates()}>
+            {checkingUpdates ? <Spinner size={14} /> : null}
+            <span>{checkingUpdates ? t('addMods.updatesChecking') : t('addMods.updatesCheck')}</span>
+          </button>
+        </div>
       </div>
-      {context && !supported ? (
+      {updates !== null ? (
+        <div className="modrinth-updates">
+          {updates.length === 0 ? <p className="field-help">{t('addMods.updatesNone')}</p> : updates.map((entry) => (
+            <div className="modrinth-update-row" key={entry.id}>
+              <span className="modrinth-update-name">{entry.name}</span>
+              <span className="modrinth-update-version">{t('addMods.updateVersion', { current: entry.currentVersion || '?', latest: entry.latestVersion })}</span>
+              <button type="button" className="btn btn-primary btn-compact" disabled={Boolean(updating) || Boolean(installing)} onClick={() => void applyUpdate(entry)}>
+                {updating === entry.id ? <Spinner size={13} /> : null}
+                <span>{t('addMods.updateInstall')}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="segmented modrinth-types" role="tablist" aria-label={t('addMods.modrinthTitle')}>
+        {(['mod', 'resourcepack', 'shader', 'modpack'] as const).map((type) => (
+          <button
+            key={type}
+            id={`modrinth-type-${type}`}
+            type="button"
+            role="tab"
+            aria-selected={projectType === type}
+            className={projectType === type ? 'is-selected' : ''}
+            disabled={Boolean(installing)}
+            onClick={() => setProjectType(type)}
+          >
+            {t(type === 'mod' ? 'addMods.modrinthTypeMods' : type === 'resourcepack' ? 'addMods.modrinthTypeResourcepacks' : type === 'shader' ? 'addMods.modrinthTypeShaders' : 'addMods.modrinthTypeModpacks')}
+          </button>
+        ))}
+      </div>
+      {modBlocked ? (
         <div className="inline-note">{t('addMods.modrinthNoMods')}</div>
       ) : (
         <>
@@ -281,7 +414,7 @@ function ModrinthBrowser({
             className="modrinth-search"
             onSubmit={(event) => {
               event.preventDefault();
-              if (context) void load(query, context.loader, context.gameVersion);
+              if (context) void load(query, context.loader, context.gameVersion, projectType);
             }}
           >
             <input
@@ -293,7 +426,7 @@ function ModrinthBrowser({
               autoComplete="off"
               disabled={!context || Boolean(installing)}
             />
-            <button id="modrinth-search-button" type="submit" className="btn btn-secondary btn-compact" disabled={!context || loading || Boolean(installing)}>
+            <button id="modrinth-search-button" type="submit" className="btn btn-secondary btn-compact" disabled={!context || loading || Boolean(installing) || modBlocked}>
               {loading ? <Spinner size={14} /> : <Search size={14} />}
               <span>{t('addMods.modrinthSearch')}</span>
             </button>

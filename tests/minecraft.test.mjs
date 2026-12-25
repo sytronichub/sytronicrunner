@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import {
   buildMinecraftLaunch,
   clearMinecraftDeployment,
+  getMinecraftModDependencyReport,
   listMinecraftVersions,
   minecraftGameDirectory,
   parseJavaMajorVersion,
@@ -214,6 +215,40 @@ test('Minecraft launch arguments merge Fabric inheritance, libraries, natives, a
   assert.ok(authlibLaunch.args.includes(`-javaagent:${authlibJar}=https://example.com/api/yggdrasil/`));
 });
 
+test('inherited NeoForge ignoreList includes the actual parent client jar filename', (t) => {
+  const gameDir = tempDir(t);
+  const baseId = '1.20.4';
+  const loaderId = 'neoforge-20.4.253';
+  fs.mkdirSync(path.join(gameDir, 'versions', baseId), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', loaderId), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'assets', 'indexes'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'assets', 'indexes', '5.json'), '{}');
+  fs.writeFileSync(path.join(gameDir, 'versions', baseId, `${baseId}.jar`), 'client jar placeholder');
+  fs.writeFileSync(path.join(gameDir, 'versions', baseId, `${baseId}.json`), JSON.stringify({ id: baseId, mainClass: 'net.minecraft.client.main.Main', assets: '1.20', assetIndex: { id: '5' }, downloads: { client: { path: `${baseId}/${baseId}.jar` } }, arguments: { game: [] }, libraries: [] }));
+  fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({
+    id: loaderId,
+    inheritsFrom: baseId,
+    mainClass: 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+    arguments: {
+      jvm: ['-DignoreList=client-extra,neoforge-,${version_name}.jar', '-p', '${library_directory}', '--add-modules', 'ALL-MODULE-PATH'],
+      game: ['--version', '${version_name}'],
+    },
+    libraries: [],
+  }));
+  const java = path.join(gameDir, 'java.exe');
+  fs.writeFileSync(java, 'fixture');
+  const launch = buildMinecraftLaunch({
+    profile: { id: 'neoforge-test', name: 'NeoForge Test', minecraftDir: gameDir, minecraftVersion: loaderId, javaPath: java, minecraftIsolation: false },
+    dataDir: path.join(gameDir, 'data'),
+    session: { id: '00000000-0000-0000-0000-000000000001', name: 'Tester', accessToken: '0', userType: 'legacy' },
+    appVersion: 'test',
+  });
+  const ignoreList = launch.args.find((argument) => String(argument).startsWith('-DignoreList='));
+  assert.ok(ignoreList, 'NeoForge ignoreList argument should be preserved');
+  assert.ok(ignoreList.split(',').includes('1.20.4.jar'), 'ignoreList must include the actual parent client jar');
+  assert.equal(launch.args[launch.args.indexOf('--version') + 1], loaderId, 'game --version still names the loader profile');
+});
+
 test('Minecraft JAR metadata and staged mods are isolated from the user mods folder', (t) => {
   const jar = Buffer.from(
     zipSync({
@@ -230,6 +265,8 @@ test('Minecraft JAR metadata and staged mods are isolated from the user mods fol
     loaders: ['fabric'],
     requiredMods: [],
     modRequirements: [],
+    optionalMods: [],
+    incompatibleMods: [],
     mcVersion: '',
   });
   assert.equal(parseMinecraftModMetadata(Buffer.from('not a zip'), 'NoMeta-2.0.jar').name, 'NoMeta-2.0');
@@ -791,6 +828,8 @@ test('MOD metadata and validation catch wrong loader families and missing requir
           name: 'Dependency A',
           version: '1.0.0',
           depends: { minecraft: '>=1.20 <1.21', fabricloader: '>=0.16', 'required-lib': '>=2.0' },
+          recommends: { 'optional-lib': '>=1.0' },
+          breaks: { 'conflict-lib': '*' },
         }),
       ),
     }),
@@ -799,6 +838,8 @@ test('MOD metadata and validation catch wrong loader families and missing requir
   assert.deepEqual(dependencyMeta.loaders, ['fabric']);
   assert.deepEqual(dependencyMeta.requiredMods, ['required-lib']);
   assert.equal(dependencyMeta.mcVersion, '>=1.20 <1.21');
+  assert.deepEqual(dependencyMeta.optionalMods, [{ id: 'optional-lib', range: '>=1.0' }]);
+  assert.deepEqual(dependencyMeta.incompatibleMods, [{ id: 'conflict-lib', range: '*' }]);
 
   const forgeToml = [
     'modLoader="javafml"',
@@ -828,6 +869,10 @@ test('MOD metadata and validation catch wrong loader families and missing requir
     'versionRange="*"',
     'ordering="NONE"',
     'side="BOTH"',
+    '[[dependencies.demo-forge]]',
+    'modId="conflictmod"',
+    'type="incompatible"',
+    'versionRange="*"',
   ].join('\n');
   const forgeJar = Buffer.from(zipSync({ 'META-INF/mods.toml': strToU8(forgeToml) }));
   const forgeMeta = parseMinecraftModMetadata(forgeJar, 'demo-forge.jar');
@@ -835,7 +880,19 @@ test('MOD metadata and validation catch wrong loader families and missing requir
   assert.equal(forgeMeta.modId, 'demo-forge');
   assert.deepEqual(forgeMeta.loaders, ['forge', 'neoforge']);
   assert.deepEqual(forgeMeta.requiredMods, ['othermod']);
+  assert.deepEqual(forgeMeta.optionalMods, [{ id: 'optionalmod', range: '*' }]);
+  assert.deepEqual(forgeMeta.incompatibleMods, [{ id: 'conflictmod', range: '*' }]);
   assert.equal(forgeMeta.mcVersion, '[1.20.1,1.21)');
+
+  const conflictA = { id: 'conflict-a', name: 'Mod A', enabled: true, modId: 'a', modLoaders: ['fabric'], requiredMods: [], incompatibleMods: [{ id: 'c', range: '*' }] };
+  const conflictC = { id: 'conflict-c', name: 'Mod C', enabled: true, modId: 'c', modLoaders: ['fabric'], requiredMods: [], version: '1.0.0' };
+  assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [conflictA] }), [], 'missing incompatible target is not a conflict');
+  assert.match(validateMinecraftMods({ profile: fabricProfile, mods: [conflictA, conflictC] })[0], /Mod A is incompatible with Mod C/);
+  const optionalA = { id: 'optional-a', name: 'Mod Optional', enabled: true, modId: 'optional-a', modLoaders: ['fabric'], requiredMods: [], optionalMods: [{ id: 'c', range: '>=2.0.0' }] };
+  assert.deepEqual(validateMinecraftMods({ profile: fabricProfile, mods: [optionalA] }), [], 'missing optional dependency must not block launch');
+  const optionalReport = getMinecraftModDependencyReport({ profile: fabricProfile, mods: [optionalA, conflictC] });
+  assert.equal(optionalReport.issues.length, 0);
+  assert.match(optionalReport.warnings[0], /recommends optional MOD c >=2\.0\.0/);
 });
 
 test('Minecraft download source mapping switches only vanilla hosts to BMCLAPI', () => {
@@ -896,6 +953,27 @@ test('matching Java runtime downloads, verifies, extracts, and is reused from th
   assert.equal(second.cached, true);
   assert.equal(second.javaPath, first.javaPath);
   assert.equal(requests, requestCount, 'cached runtime does not trigger another download');
+});
+
+test('Java runtime download falls back to Microsoft OpenJDK when the Adoptium GitHub package is unreachable', async (t) => {
+  const dataDir = tempDir(t);
+  const zip = Buffer.from(zipSync({ 'microsoft-jdk-17/bin/javaw.exe': strToU8('fallback javaw'), 'microsoft-jdk-17/bin/java.exe': strToU8('fallback java') }));
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).startsWith('https://api.adoptium.net/v3/assets/latest/17/')) {
+      return new Response(JSON.stringify([{ binary: { package: { link: 'https://github.com/adoptium/test.jar', checksum: '0'.repeat(64) } } }]), { status: 200 });
+    }
+    if (String(url).includes('github.com/adoptium')) throw new Error('GitHub connection reset');
+    if (url === 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip') return new Response(zip, { status: 200 });
+    throw new Error('unexpected Java fallback URL ' + url);
+  };
+  const progress = [];
+  const result = await downloadJavaRuntime({ major: 17, dataDir, fetchImpl, onProgress: (entry) => progress.push(entry) });
+  assert.equal(result.cached, false);
+  assert.equal(fs.readFileSync(result.javaPath, 'utf8'), 'fallback javaw');
+  assert.ok(calls.includes('https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip'));
+  assert.ok(progress.some((entry) => String(entry.label).includes('Microsoft OpenJDK fallback')));
 });
 
 test('required Java major comes from the version javaVersion metadata', (t) => {
@@ -1295,7 +1373,7 @@ test('a mismatched MOD version is replaced by a Modrinth version satisfying the 
 test('profile icon precedence is custom, then bundled game icon, then executable icon', (t) => {
   const dataDir = path.join(tempDir(t), 'data');
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.11' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
   const iconsDir = path.join(dataDir, 'icons');
   fs.mkdirSync(iconsDir, { recursive: true });
   const exePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x65, 0x78, 0x65]);
@@ -1330,6 +1408,10 @@ test('Modrinth online search and installation filter by loader and Minecraft ver
   assert.match(searchUrl, /categories:fabric/);
   assert.match(searchUrl, /versions:1\.20\.1/);
   assert.equal((await searchModrinth({ loader: 'vanilla', gameVersion: '1.20.1', fetchImpl: searchFetch })).hits.length, 0);
+  const resourceSearch = await searchModrinth({ query: 'pack', loader: 'vanilla', gameVersion: '1.20.1', projectType: 'resourcepack', fetchImpl: searchFetch });
+  assert.equal(resourceSearch.hits.length, 1);
+  assert.match(searchUrl, /project_type:resourcepack/);
+  assert.doesNotMatch(searchUrl, /categories:/);
 
   const dataDir = path.join(tempDir(t), 'data');
   const gameDir = path.join(dataDir, '.minecraft');
@@ -1339,15 +1421,29 @@ test('Modrinth online search and installation filter by loader and Minecraft ver
   fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
   fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
   const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'demo-online-mod', name: 'Online Demo Mod', version: '1.2.0' })) }));
+  const resourceZip = Buffer.from(zipSync({ 'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 15, description: 'Online demo pack' } })) }));
+  const modpackZip = Buffer.from(zipSync({
+    'modrinth.index.json': strToU8(JSON.stringify({ formatVersion: 1, game: 'minecraft', name: 'Online Modpack', files: [], dependencies: { minecraft: '1.20.1' } })),
+    'overrides/mods/pack-demo-mod.jar': new Uint8Array(Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'pack-demo-mod', name: 'Pack Demo Mod', version: '1.0.0' })) }))),
+  }));
+  let onlineVersion = '1.2.0';
   const fetchImpl = async (url) => {
     if (String(url).includes('/project/demo-online/version')) {
-      return new Response(JSON.stringify([{ version_number: '1.2.0', name: 'Demo', project_id: 'demo-online', files: [{ primary: true, filename: 'demo-online.jar', url: 'https://cdn.modrinth.com/data/demo-online/demo-online.jar' }] }]), { status: 200 });
+      return new Response(JSON.stringify([{ version_number: onlineVersion, name: 'Demo', project_id: 'demo-online', files: [{ primary: true, filename: 'demo-online.jar', url: 'https://cdn.modrinth.com/data/demo-online/demo-online.jar' }] }]), { status: 200 });
     }
     if (url === 'https://cdn.modrinth.com/data/demo-online/demo-online.jar') return new Response(jar, { status: 200 });
+    if (String(url).includes('/project/demo-rp/version')) {
+      return new Response(JSON.stringify([{ version_number: '1.0.0', name: 'Demo Resource Pack', project_id: 'demo-rp', files: [{ primary: true, filename: 'demo-rp.zip', url: 'https://cdn.modrinth.com/data/demo-rp/demo-rp.zip' }] }]), { status: 200 });
+    }
+    if (url === 'https://cdn.modrinth.com/data/demo-rp/demo-rp.zip') return new Response(resourceZip, { status: 200 });
+    if (String(url).includes('/project/demo-pack/version')) {
+      return new Response(JSON.stringify([{ version_number: '2.0.0', name: 'Demo Modpack', project_id: 'demo-pack', files: [{ primary: true, filename: 'demo-pack.mrpack', url: 'https://cdn.modrinth.com/data/demo-pack/demo-pack.mrpack' }] }]), { status: 200 });
+    }
+    if (url === 'https://cdn.modrinth.com/data/demo-pack/demo-pack.mrpack') return new Response(modpackZip, { status: 200 });
     throw new Error('unexpected Modrinth download URL ' + url);
   };
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.11' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
   const profile = service.addProfile({ name: 'Online Mod Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchImpl;
@@ -1357,7 +1453,31 @@ test('Modrinth online search and installation filter by loader and Minecraft ver
     const mod = store.state.mods.find((entry) => entry.profileId === profile.id && entry.name === 'Online Demo Mod');
     assert.ok(mod);
     assert.equal(mod.enabled, true);
+    assert.equal(mod.modrinthProjectId, 'demo-online');
+    assert.equal(mod.modrinthVersionNumber, '1.2.0');
     assert.ok(store.state.activity.some((entry) => entry.profileId === profile.id && entry.title === 'MOD installed from Modrinth'));
+    const resourceInstalled = await service.installModrinthProject(profile.id, 'demo-rp', 'resourcepack');
+    assert.equal(resourceInstalled.added.length, 1);
+    assert.equal(resourceInstalled.added[0].minecraftKind, 'resourcepack');
+    assert.equal(resourceInstalled.added[0].enabled, true);
+    const modpackInstalled = await service.installModrinthProject(profile.id, 'demo-pack', 'modpack');
+    assert.equal(modpackInstalled.added.length, 1);
+    assert.equal(modpackInstalled.added[0].name, 'Pack Demo Mod');
+    assert.equal(modpackInstalled.added[0].enabled, true);
+    let checked = await service.checkMinecraftContentUpdates(profile.id);
+    assert.equal(checked.updates.length, 0, 'freshly installed online content is up to date');
+    onlineVersion = '1.3.0';
+    checked = await service.checkMinecraftContentUpdates(profile.id);
+    const foundUpdate = checked.updates.find((entry) => entry.projectId === 'demo-online');
+    assert.ok(foundUpdate, 'newer Modrinth version should be reported');
+    assert.equal(foundUpdate.currentVersion, '1.2.0');
+    assert.equal(foundUpdate.latestVersion, '1.3.0');
+    const updated = await service.installModrinthProject(profile.id, 'demo-online', 'mod');
+    assert.equal(updated.added[0].modrinthVersionNumber, '1.3.0');
+    const oldOnline = store.state.mods.find((entry) => entry.profileId === profile.id && entry.name === 'Online Demo Mod' && entry.modrinthVersionNumber === '1.2.0');
+    assert.equal(oldOnline.enabled, false, 'outdated online MOD is disabled after update');
+    checked = await service.checkMinecraftContentUpdates(profile.id);
+    assert.equal(checked.updates.some((entry) => entry.projectId === 'demo-online'), false, 'updated project is no longer reported');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1374,7 +1494,7 @@ test('HMCL .zip modpacks import their mods when the Minecraft version and loader
   fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
   fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
   const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
-  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.11' });
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
   const profile = service.addProfile({ name: 'HMCL Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
   const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'hmcl-demo', name: 'HMCL Demo Mod', version: '1.0.0' })) }));
   const packPath = path.join(dataDir, 'hmcl-pack.zip');
@@ -1395,4 +1515,140 @@ test('HMCL .zip modpacks import their mods when the Minecraft version and loader
     'minecraft/mods/x.jar': new Uint8Array(jar),
   }));
   await assert.rejects(() => service.importMinecraftModpack(profile.id, mismatch), /targets Minecraft 1\.19\.2/);
+  const exportedPath = path.join(dataDir, 'exported-hmcl.zip');
+  const exported = service.exportHmclModpack(profile.id, exportedPath);
+  assert.equal(exported.files, 1);
+  const hmclArchive = unzipSync(new Uint8Array(fs.readFileSync(exportedPath)));
+  const hmclManifest = JSON.parse(Buffer.from(hmclArchive['modpack.json']).toString('utf8'));
+  const hmclPack = JSON.parse(Buffer.from(hmclArchive['minecraft/pack.json']).toString('utf8'));
+  assert.equal(hmclManifest.gameVersion, '1.20.1');
+  assert.ok(hmclPack.patches.some((patch) => patch.id === 'game' && patch.version === '1.20.1'));
+  assert.ok(hmclPack.patches.some((patch) => patch.id === 'fabric' && patch.version === '0.16.0'));
+  assert.ok(hmclArchive['minecraft/mods/hmcl-demo.jar']);
+  const reimported = await service.importMinecraftModpack(profile.id, exportedPath);
+  assert.equal(reimported.added.length, 1);
+  assert.equal(reimported.added[0].name, 'HMCL Demo Mod');
+});
+
+test('latest Minecraft crash report is detected for a profile and filtered by timestamp', (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, '.minecraft');
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const profile = service.addProfile({ name: 'Crash Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: '1.20.1' });
+  assert.equal(service.latestMinecraftCrashReport(profile.id), null);
+  const crashDir = path.join(service.profile(profile.id).minecraftGameDir || gameDir, 'crash-reports');
+  fs.mkdirSync(crashDir, { recursive: true });
+  const reportPath = path.join(crashDir, 'crash-2026-12-25_test-client.txt');
+  fs.writeFileSync(reportPath, '---- Minecraft Crash Report ----\nDescription: Initializing game\njava.lang.Exception: fixture\n');
+  const report = service.latestMinecraftCrashReport(profile.id);
+  assert.ok(report);
+  assert.equal(report.fileName, 'crash-2026-12-25_test-client.txt');
+  assert.equal(report.description, 'Initializing game');
+  assert.match(report.excerpt, /java\.lang\.Exception: fixture/);
+  assert.equal(service.latestMinecraftCrashReport(profile.id, Date.now() + 60_000), null);
+});
+
+test('CurseForge and MCBBS modpack exports contain valid manifests and can be imported back', async (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, '.minecraft');
+  const loaderId = 'fabric-loader-0.16.0-1.20.1';
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', loaderId), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const profile = service.addProfile({ name: 'Export Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
+  const jarPath = path.join(dataDir, 'export-demo.jar');
+  fs.writeFileSync(jarPath, zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'export-demo', name: 'Export Demo', version: '1.0.0' })) }));
+  service.importMinecraftMods(profile.id, [jarPath], 'mod');
+
+  const cfPath = path.join(dataDir, 'curseforge-export.zip');
+  const cf = service.exportCurseForgeModpack(profile.id, cfPath);
+  assert.equal(cf.files, 1);
+  const cfArchive = unzipSync(new Uint8Array(fs.readFileSync(cfPath)));
+  const cfManifest = JSON.parse(Buffer.from(cfArchive['manifest.json']).toString('utf8'));
+  assert.equal(cfManifest.manifestType, 'minecraftModpack');
+  assert.equal(cfManifest.minecraft.version, '1.20.1');
+  assert.equal(cfManifest.minecraft.modLoaders[0].id, 'fabric-0.16.0');
+  assert.ok(cfArchive['overrides/mods/export-demo.jar']);
+  const cfImported = await service.importMinecraftModpack(profile.id, cfPath);
+  assert.equal(cfImported.added.length, 1);
+  assert.equal(cfImported.added[0].name, 'Export Demo');
+
+  const mcbbsPath = path.join(dataDir, 'mcbbs-export.zip');
+  const mcbbs = service.exportMcbbsModpack(profile.id, mcbbsPath);
+  assert.equal(mcbbs.files, 2, 'both the original and the re-imported copy are exported');
+  const mcbbsArchive = unzipSync(new Uint8Array(fs.readFileSync(mcbbsPath)));
+  const mcbbsManifest = JSON.parse(Buffer.from(mcbbsArchive['mcbbs.packmeta']).toString('utf8'));
+  assert.ok(mcbbsManifest.addons.some((addon) => addon.id === 'game' && addon.version === '1.20.1'));
+  assert.ok(mcbbsManifest.addons.some((addon) => addon.id === 'fabric' && addon.version === '0.16.0'));
+  const mcbbsImported = await service.importMinecraftModpack(profile.id, mcbbsPath);
+  assert.equal(mcbbsImported.added.length, 2);
+});
+
+test('CurseForge modpack manifests resolve required files through the MCIM mirror and verify hashes', async (t) => {
+  const dataDir = path.join(tempDir(t), 'data');
+  const gameDir = path.join(dataDir, '.minecraft');
+  const loaderId = 'fabric-loader-0.16.0-1.20.1';
+  fs.mkdirSync(path.join(gameDir, 'versions', '1.20.1'), { recursive: true });
+  fs.mkdirSync(path.join(gameDir, 'versions', loaderId), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1', libraries: [] }));
+  fs.writeFileSync(path.join(gameDir, 'versions', loaderId, `${loaderId}.json`), JSON.stringify({ id: loaderId, inheritsFrom: '1.20.1', libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.0' }] }));
+  const store = new WorkspaceStore({ dataDir, resourcesDir }).init();
+  const service = new RunnerService({ store, dataDir, resourcesDir, version: '0.6.12' });
+  const profile = service.addProfile({ name: 'CurseForge Test', presetId: 'minecraft', minecraftDir: gameDir, minecraftVersion: loaderId });
+  const jar = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'cf-demo', name: 'CF Demo Mod', version: '3.0.0' })) }));
+  const sha1 = createHash('sha1').update(jar).digest('hex');
+  const packPath = path.join(dataDir, 'curseforge-pack.zip');
+  fs.writeFileSync(packPath, zipSync({
+    'manifest.json': strToU8(JSON.stringify({
+      manifestType: 'minecraftModpack',
+      minecraft: { version: '1.20.1', modLoaders: [{ id: 'fabric-0.16.0', primary: true }] },
+      files: [{ projectID: 123, fileID: 456, required: true }, { projectID: 789, fileID: 999, required: false }],
+      overrides: 'overrides',
+    })),
+    'overrides/config/ignored.toml': strToU8('ignored = true'),
+  }));
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    if (url === 'https://mod.mcimirror.top/curseforge/v1/mods/123/files/456') {
+      return new Response(JSON.stringify({ data: { fileName: 'cf-demo.jar', fileLength: jar.length, hashes: [{ algo: 1, value: sha1 }], downloadUrl: 'https://edge.forgecdn.net/files/123/456/cf-demo.jar' } }), { status: 200 });
+    }
+    if (url === 'https://mod.mcimirror.top/curseforge/v1/mods/123') {
+      return new Response(JSON.stringify({ data: { classId: 6 } }), { status: 200 });
+    }
+    if (url === 'https://edge.forgecdn.net/files/123/456/cf-demo.jar') return new Response(jar, { status: 200 });
+    throw new Error('unexpected CurseForge URL ' + url);
+  };
+  try {
+    const imported = await service.importMinecraftModpack(profile.id, packPath);
+    assert.equal(imported.added.length, 1);
+    assert.equal(imported.optionalSkipped, 1);
+    assert.equal(imported.added[0].enabled, true);
+    assert.equal(imported.added[0].name, 'CF Demo Mod');
+    assert.equal(requests.some((url) => url.includes('/789/files/999')), false);
+    assert.equal(fs.existsSync(path.join(gameDir, 'config', 'ignored.toml')), false);
+    const localMod = Buffer.from(zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ id: 'mcbbs-local', name: 'MCBBS Local Mod', version: '1.0.0' })) }));
+    const mcbbsPath = path.join(dataDir, 'mcbbs-pack.zip');
+    fs.writeFileSync(mcbbsPath, zipSync({
+      'mcbbs.packmeta': strToU8(JSON.stringify({
+        name: 'MCBBS Test Pack',
+        addons: [{ id: 'game', version: '1.20.1' }, { id: 'fabric', version: '0.16.0' }],
+        files: [{ type: 'curse', projectID: 123, fileID: 456 }],
+      })),
+      'overrides/mods/mcbbs-local.jar': new Uint8Array(localMod),
+    }));
+    const mcbbsImported = await service.importMinecraftModpack(profile.id, mcbbsPath);
+    assert.equal(mcbbsImported.added.length, 2);
+    assert.ok(mcbbsImported.added.some((entry) => entry.name === 'MCBBS Local Mod'));
+    assert.ok(mcbbsImported.added.some((entry) => entry.name === 'CF Demo Mod'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { findJavaExecutable, listMinecraftVersions } from './minecraft.js';
 
 export const MINECRAFT_MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
@@ -38,6 +38,10 @@ function isAllowedMinecraftUrl(raw) {
     || host === 'github.com'
     || host === 'api.github.com'
     || host.endsWith('.githubusercontent.com')
+    || host === 'aka.ms'
+    || host === 'download.visualstudio.microsoft.com'
+    || host === 'download.microsoft.com'
+    || host === 'neoforged.forgecdn.net'
     || host === 'bmclapi2.bangbang93.com'
   );
 }
@@ -74,7 +78,7 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2,
         ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs);
       const response = await fetchImpl(rawUrl, {
-        headers: { 'User-Agent': 'Sytronic-Runner/0.6.11', Accept: '*/*' },
+        headers: { 'User-Agent': 'Sytronic-Runner/0.6.12', Accept: '*/*' },
         redirect: 'follow',
         signal: requestSignal,
       });
@@ -91,8 +95,8 @@ async function fetchBytes(fetchImpl, rawUrl, { timeoutMs = 120_000, retries = 2,
   throw new Error(`${lastError?.message || 'Minecraft download failed'}: ${rawUrl}`);
 }
 
-async function fetchJson(fetchImpl, url, { signal = null } = {}) {
-  const bytes = await fetchBytes(fetchImpl, url, { timeoutMs: 60_000, signal });
+async function fetchJson(fetchImpl, url, { signal = null, timeoutMs = 60_000, retries = 2 } = {}) {
+  const bytes = await fetchBytes(fetchImpl, url, { timeoutMs, retries, signal });
   return JSON.parse(bytes.toString('utf8'));
 }
 
@@ -354,18 +358,34 @@ export async function downloadJavaRuntime({ major, dataDir, fetchImpl = globalTh
   fs.mkdirSync(runtimesDir, { recursive: true });
   onProgress?.({ phase: 'java-download', current: 0, total: 1, label: `Java ${required}` });
   const apiUrl = `https://api.adoptium.net/v3/assets/latest/${required}/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse`;
-  const assets = await fetchJson(fetchImpl, apiUrl);
-  const pkg = Array.isArray(assets)
-    ? assets.map((entry) => entry?.binary?.package).find((entry) => entry?.link)
-    : null;
-  if (!pkg) throw new Error(`No Java runtime is available for Java ${required}.`);
-  const bytes = await fetchBytes(fetchImpl, pkg.link, { timeoutMs: 300_000, retries: 1 });
-  const checksum = String(pkg.checksum || '').toLowerCase();
-  if (/^[0-9a-f]{64}$/.test(checksum)) {
-    const actual = crypto.createHash('sha256').update(bytes).digest('hex');
-    if (actual !== checksum) throw new Error('Java runtime download checksum mismatch.');
+  let bytes = null;
+  let runtimeSource = 'Eclipse Temurin';
+  try {
+    const assets = await fetchJson(fetchImpl, apiUrl, { timeoutMs: 25_000, retries: 0 });
+    const pkg = Array.isArray(assets)
+      ? assets.map((entry) => entry?.binary?.package).find((entry) => entry?.link)
+      : null;
+    if (!pkg) throw new Error(`No Adoptium Java runtime is available for Java ${required}.`);
+    bytes = await fetchBytes(fetchImpl, pkg.link, { timeoutMs: 120_000, retries: 0 });
+    const checksum = String(pkg.checksum || '').toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(checksum)) {
+      const actual = crypto.createHash('sha256').update(bytes).digest('hex');
+      if (actual !== checksum) throw new Error('Java runtime download checksum mismatch.');
+    }
+  } catch (primaryError) {
+    // GitHub release downloads are blocked or reset on some networks. Fall
+    // back to Microsoft's official OpenJDK CDN, which serves the same JRE
+    // binaries needed by the Minecraft launcher.
+    try {
+      const fallbackUrl = `https://aka.ms/download-jdk/microsoft-jdk-${required}-windows-x64.zip`;
+      bytes = await fetchBytes(fetchImpl, fallbackUrl, { timeoutMs: 300_000, retries: 1 });
+      runtimeSource = 'Microsoft OpenJDK fallback';
+    } catch (fallbackError) {
+      throw new Error(`Could not download Java ${required}: ${primaryError.message || primaryError}. Fallback: ${fallbackError.message || fallbackError}`);
+    }
   }
-  onProgress?.({ phase: 'java-download', current: 1, total: 1, label: `Java ${required}` });
+  if (!bytes) throw new Error(`Could not download Java ${required}.`);
+  onProgress?.({ phase: 'java-download', current: 1, total: 1, label: `Java ${required} · ${runtimeSource}` });
   onProgress?.({ phase: 'java-extract', current: 0, total: 1, label: `Java ${required}` });
   const partial = `${target}.partial`;
   fs.rmSync(partial, { recursive: true, force: true });
@@ -451,7 +471,7 @@ export async function ensureAuthlibInjector({ dataDir, fetchImpl = globalThis.fe
   throw new Error(`Could not download authlib-injector. ${lastError?.message || 'Check your internet connection.'}`);
 }
 
-export const MINECRAFT_LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge', 'liteloader', 'optifine'];
+export const MINECRAFT_LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'forge-optifine', 'neoforge', 'liteloader', 'optifine'];
 
 function numericVersionPart(value) {
   return String(value || '')
@@ -480,13 +500,51 @@ function resolveConsoleJava(javaPath, gameDir) {
   return fs.existsSync(consoleJava) ? consoleJava : candidate;
 }
 
+function installerDiagnosticExcerpt(output) {
+  const lines = String(output || '').trim().split(/\r?\n/).filter(Boolean);
+  const important = lines.filter((line) => /exception|caused by|error during installation|error occurred|accessdenied|failed to/i.test(line));
+  return (important.length > 0 ? important.slice(-10).join('\n') : lines.slice(-18).join('\n')).slice(-1800);
+}
+
+/**
+ * The NeoForge installer reads library URLs from version.json and
+ * install_profile.json. On networks where maven.neoforged.net is blocked,
+ * rewrite just those URL strings to BMCLAPI's Maven mirror and run the
+ * resulting jar. The original installer file stays untouched.
+ */
+function patchNeoForgeInstallerMirror(installerPath) {
+  try {
+    const archive = unzipSync(new Uint8Array(fs.readFileSync(installerPath)));
+    let changed = false;
+    for (const name of ['version.json', 'install_profile.json']) {
+      if (!archive[name]) continue;
+      const original = Buffer.from(archive[name]).toString('utf8');
+      const mirrored = original
+        .replaceAll('https://maven.neoforged.net/releases/', 'https://neoforged.forgecdn.net/releases/')
+        .replaceAll('https://maven.neoforged.net/', 'https://neoforged.forgecdn.net/releases/');
+      if (mirrored !== original) {
+        archive[name] = Buffer.from(mirrored, 'utf8');
+        changed = true;
+      }
+    }
+    if (!changed) return installerPath;
+    const patched = installerPath.replace(/\.jar$/i, '-bmcl-mirror.jar');
+    fs.writeFileSync(patched, zipSync(archive));
+    return patched;
+  } catch {
+    return installerPath;
+  }
+}
+
 function runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, loaderLabel, clientFlag = '--installClient') {
   return new Promise((resolve, reject) => {
     onProgress?.({ phase: 'installer', current: 0, total: 1, label: loaderLabel });
     let output = '';
     let child;
     try {
-      child = spawn(javaExecutable, ['-jar', installerPath, clientFlag, gameDir], {
+      const tempDir = path.join(path.dirname(installerPath), 'tmp');
+      fs.mkdirSync(tempDir, { recursive: true });
+      child = spawn(javaExecutable, [`-Djava.io.tmpdir=${tempDir}`, '-jar', installerPath, clientFlag, gameDir], {
         cwd: gameDir,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -515,7 +573,7 @@ function runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, lo
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
       if (code === 0) resolve(output);
-      else reject(new Error(`${loaderLabel} installer failed (exit code ${code ?? signal ?? 'unknown'}). ${output.trim().slice(-700)}`));
+      else reject(new Error(`${loaderLabel} installer failed (exit code ${code ?? signal ?? 'unknown'}). ${installerDiagnosticExcerpt(output)}`));
     });
   });
 }
@@ -578,10 +636,11 @@ async function installFabricOrQuilt({ loader, gameVersion, gameDir, fetchImpl, o
   return { loader, versionId: String(profile.id), loaderVersion, baseVersion: gameVersion, libraries: downloaded };
 }
 
-async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaPath, onProgress }) {
+async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaPath, onProgress, preferOptiFineCompatibleForge = false }) {
   const label = loader === 'forge' ? 'Forge' : 'NeoForge';
   let version;
   let installerUrl;
+  let installerUrls = [];
   if (loader === 'forge') {
     const metadata = (await fetchBytes(fetchImpl, 'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml')).toString('utf8');
     const prefix = `${gameVersion}-`;
@@ -591,12 +650,36 @@ async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaP
       .map((item) => item.slice(prefix.length))
       .filter((item) => /^\d/.test(item))
       .sort(compareNumericVersions);
-    version = candidates[candidates.length - 1];
+    let selectedCandidates = candidates;
+    if (preferOptiFineCompatibleForge) {
+      // Forge 47.4+ (1.20.1) changed ResourceLocation/ObjectHolder code in a
+      // way OptiFine I6's class transformer breaks (NoSuchMethodError
+      // ResourceLocation.parse). OptiFine combinations pin to the newest
+      // Forge before 47.4 instead of the general latest release.
+      const compatible = candidates.filter((candidate) => compareNumericVersions('47.4.0', candidate) > 0);
+      if (compatible.length > 0) selectedCandidates = compatible;
+    }
+    version = selectedCandidates[selectedCandidates.length - 1];
     if (!version) throw new Error(`Forge does not offer a loader for Minecraft ${gameVersion}.`);
     const full = `${gameVersion}-${version}`;
     installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${encodeURIComponent(full)}/forge-${encodeURIComponent(full)}-installer.jar`;
+    installerUrls = [installerUrl];
   } else {
-    const metadata = (await fetchBytes(fetchImpl, 'https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml')).toString('utf8');
+    let metadata = '';
+    let metadataError = null;
+    for (const metadataUrl of [
+      'https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml',
+      'https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml',
+      'https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/maven-metadata.xml',
+    ]) {
+      try {
+        metadata = (await fetchBytes(fetchImpl, metadataUrl, { timeoutMs: 25_000, retries: 0 })).toString('utf8');
+        if (/<version>/.test(metadata)) break;
+      } catch (error) {
+        metadataError = error;
+      }
+    }
+    if (!/<version>/.test(metadata)) throw new Error(`Could not load NeoForge version metadata.${metadataError?.message ? ` ${metadataError.message}` : ''}`);
     const parts = String(gameVersion).split('.');
     const prefix = parts[0] === '1' ? `${parts[1]}.${parts[2] || '0'}.` : '';
     if (!prefix) throw new Error(`NeoForge does not offer a loader for Minecraft ${gameVersion}.`);
@@ -606,11 +689,27 @@ async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaP
     version = candidates[candidates.length - 1];
     if (!version) throw new Error(`NeoForge does not offer a loader for Minecraft ${gameVersion}.`);
     installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${encodeURIComponent(version)}/neoforge-${encodeURIComponent(version)}-installer.jar`;
+    installerUrls = [
+      installerUrl,
+      `https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/${encodeURIComponent(version)}/neoforge-${encodeURIComponent(version)}-installer.jar`,
+      `https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/${encodeURIComponent(version)}/neoforge-${encodeURIComponent(version)}-installer.jar`,
+    ];
   }
   const installerDir = path.join(gameDir, 'libraries', '.sytronic-installers');
   const installerPath = path.join(installerDir, `${loader}-${version}-installer.jar`);
   onProgress?.({ phase: 'loader-download', current: 0, total: 1, label });
-  await writeFileVerified({ fetchImpl, url: installerUrl, dest: installerPath, label: `${label} installer` });
+  let installerDownloaded = false;
+  let lastInstallerError = null;
+  for (const candidateUrl of installerUrls.length > 0 ? installerUrls : [installerUrl]) {
+    try {
+      await writeFileVerified({ fetchImpl, url: candidateUrl, dest: installerPath, label: `${label} installer` });
+      installerDownloaded = true;
+      break;
+    } catch (error) {
+      lastInstallerError = error;
+    }
+  }
+  if (!installerDownloaded) throw lastInstallerError || new Error(`Could not download the ${label} installer.`);
   onProgress?.({ phase: 'loader-download', current: 1, total: 1, label });
   const javaExecutable = resolveConsoleJava(javaPath, gameDir);
   if (!fs.existsSync(path.join(gameDir, 'launcher_profiles.json'))) {
@@ -620,17 +719,19 @@ async function installForgeLike({ loader, gameVersion, gameDir, fetchImpl, javaP
       'utf8',
     );
   }
+  const executableInstaller = loader === 'neoforge' ? patchNeoForgeInstallerMirror(installerPath) : installerPath;
   try {
-    await runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, label);
+    await runJavaInstaller(javaExecutable, executableInstaller, gameDir, onProgress, label);
   } catch (error) {
     if (!/unknown|unrecognized|invalid|usage/i.test(String(error?.message || ''))) throw error;
     // Some installer generations use a hyphenated --install-client flag.
-    await runJavaInstaller(javaExecutable, installerPath, gameDir, onProgress, label, '--install-client');
+    await runJavaInstaller(javaExecutable, executableInstaller, gameDir, onProgress, label, '--install-client');
   }
   const versionId = installedLoaderVersionId(gameDir, loader, gameVersion, version);
   if (!versionId) throw new Error(`${label} finished but no installed profile was found.`);
   try {
     fs.rmSync(installerPath, { force: true });
+    if (executableInstaller !== installerPath) fs.rmSync(executableInstaller, { force: true });
   } catch {
     /* keep installer cache on cleanup failure */
   }
@@ -643,7 +744,9 @@ function runOptiFineHelper(javaExecutable, helperDir, gameDir, installerPath, on
     let output = '';
     let child;
     try {
-      child = spawn(javaExecutable, ['-cp', helperDir, 'SytronicOptiFineHelper', gameDir, installerPath], {
+      const tempDir = path.join(helperDir, 'tmp');
+      fs.mkdirSync(tempDir, { recursive: true });
+      child = spawn(javaExecutable, [`-Djava.io.tmpdir=${tempDir}`, '-cp', helperDir, 'SytronicOptiFineHelper', gameDir, installerPath], {
         cwd: gameDir,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -672,7 +775,7 @@ function runOptiFineHelper(javaExecutable, helperDir, gameDir, installerPath, on
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
       if (code === 0) resolve(output);
-      else reject(new Error(`OptiFine installer failed (exit code ${code ?? signal ?? 'unknown'}). ${output.trim().slice(-700)}`));
+      else reject(new Error(`OptiFine installer failed (exit code ${code ?? signal ?? 'unknown'}). ${installerDiagnosticExcerpt(output)}`));
     });
   });
 }
@@ -718,6 +821,38 @@ async function installOptiFine({ gameVersion, gameDir, fetchImpl, javaPath, data
     .sort((a, b) => b.mtime - a.mtime);
   if (!versions[0]) throw new Error('OptiFine finished but no installed OptiFine version was found.');
   return { loader: 'optifine', versionId: versions[0].id, loaderVersion: String(selected.filename), baseVersion: String(gameVersion) };
+}
+
+async function installForgeWithOptiFine({ gameVersion, gameDir, fetchImpl, javaPath, dataDir, onProgress }) {
+  const forge = await installForgeLike({ loader: 'forge', gameVersion, gameDir, fetchImpl, javaPath, onProgress, preferOptiFineCompatibleForge: true });
+  const optifine = await installOptiFine({ gameVersion, gameDir, fetchImpl, javaPath, dataDir, onProgress });
+  // Modern Forge (BootstrapLauncher) loads OptiFine as a regular mod. The
+  // OptiFine installer already extracted the jar into libraries/optifine;
+  // copy that jar (with its mods.toml) into the Forge profile's mods folder.
+  const optifineRoot = path.join(gameDir, 'libraries', 'optifine', 'OptiFine');
+  let optifineJar = null;
+  if (fs.existsSync(optifineRoot)) {
+    const stack = [optifineRoot];
+    while (stack.length > 0) {
+      const directory = stack.pop();
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const full = path.join(directory, entry.name);
+        if (entry.isDirectory()) stack.push(full);
+        else if (entry.isFile() && entry.name.toLowerCase().endsWith('.jar')) optifineJar = full;
+      }
+    }
+  }
+  if (!optifineJar) throw new Error('Forge installed, but the OptiFine mod jar was not found in the libraries folder.');
+  const modsDir = path.join(gameDir, 'mods');
+  fs.mkdirSync(modsDir, { recursive: true });
+  const optifineMod = path.join(modsDir, path.basename(optifineJar));
+  fs.copyFileSync(optifineJar, optifineMod);
+  return {
+    ...forge,
+    requestedLoader: 'forge-optifine',
+    optifineVersionId: optifine.versionId,
+    optifineMod,
+  };
 }
 
 async function installLiteLoader({ gameVersion, gameDir, fetchImpl, onProgress }) {
@@ -792,7 +927,7 @@ export async function installMinecraftLoader({
   onProgress = null,
   dataDir = '',
 } = {}) {
-  if (!MINECRAFT_LOADERS.includes(loader) || loader === 'vanilla') throw new Error('Choose Fabric, Quilt, Forge, NeoForge, or LiteLoader as the mod base.');
+  if (!MINECRAFT_LOADERS.includes(loader) || loader === 'vanilla') throw new Error('Choose a mod loader or OptiFine as the mod base.');
   if (!gameVersion) throw new Error('Choose a Minecraft version for the mod base.');
   const root = path.resolve(String(gameDir || ''));
   if (!gameDir || !path.isAbsolute(String(gameDir))) throw new Error('Choose a Minecraft folder first.');
@@ -806,6 +941,9 @@ export async function installMinecraftLoader({
   }
   if (loader === 'optifine') {
     return installOptiFine({ gameVersion, gameDir: root, fetchImpl, javaPath, dataDir, onProgress });
+  }
+  if (loader === 'forge-optifine') {
+    return installForgeWithOptiFine({ gameVersion, gameDir: root, fetchImpl, javaPath, dataDir, onProgress });
   }
   return installForgeLike({ loader, gameVersion, gameDir: root, fetchImpl, javaPath, onProgress });
 }

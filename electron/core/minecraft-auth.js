@@ -631,7 +631,7 @@ export class MinecraftAuthManager {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'User-Agent': 'Sytronic-Runner/0.6.11',
+          'User-Agent': 'Sytronic-Runner/0.6.12',
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: body === null ? undefined : JSON.stringify(body),

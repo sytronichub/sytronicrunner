@@ -20,6 +20,12 @@ fs.writeFileSync(
   path.join(gameDir, 'versions', '1.20.1', '1.20.1.json'),
   JSON.stringify({ id: '1.20.1', type: 'release', mainClass: 'net.minecraft.client.main.Main', releaseTime: '2023-06-12T00:00:00Z' }),
 );
+const dummyVersionDir = path.join(gameDir, 'versions', '1.20.2-delete-test');
+fs.mkdirSync(dummyVersionDir, { recursive: true });
+fs.writeFileSync(
+  path.join(dummyVersionDir, '1.20.2-delete-test.json'),
+  JSON.stringify({ id: '1.20.2-delete-test', type: 'release', mainClass: 'net.minecraft.client.main.Main', releaseTime: '2023-06-12T00:00:00Z' }),
+);
 const modJar = path.join(runDir, 'Example-1.2.3.jar');
 fs.writeFileSync(
   modJar,
@@ -60,6 +66,8 @@ try {
   await page.setViewportSize({ width: 1380, height: 900 });
   await page.waitForSelector('.app-shell', { timeout: 20_000 });
   await page.waitForSelector('.page--overview');
+  await page.evaluate(({ gameDir }) => window.sytronic.deleteMinecraftVersion(gameDir, '1.20.2-delete-test'), { gameDir });
+  assert.equal(fs.existsSync(dummyVersionDir), false, 'deleteMinecraftVersion removes an unused version folder');
   const modal = () => page.locator('.modal-card');
   const waitModalClosed = () => modal().waitFor({ state: 'detached', timeout: 12_000 });
 
@@ -103,6 +111,7 @@ try {
     'Fabric (latest stable)',
     'Quilt (latest)',
     'Forge (latest)',
+    'Forge + OptiFine (Forge mod mode)',
     'NeoForge (latest)',
     'OptiFine (official installer)',
     'LiteLoader (1.12.2 and supported legacy versions)',
@@ -154,10 +163,31 @@ try {
   await page.waitForSelector('.page--library');
   await page.getByRole('button', { name: 'Add mods' }).click();
   await modal().waitFor({ state: 'visible' });
-  assert.equal(await modal().locator('.choice-card').count(), 6);
+  assert.equal(await modal().locator('.choice-card').count(), 9);
   assert.match(await modal().innerText(), /Add \.jar mods/);
   assert.match(await modal().innerText(), /Add resource packs/);
   assert.match(await modal().innerText(), /Add shader packs/);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('sytronic:minecraft:modrinth-context');
+    ipcMain.handle('sytronic:minecraft:modrinth-context', () => ({ loader: 'fabric', gameVersion: '1.20.1' }));
+    ipcMain.removeHandler('sytronic:minecraft:search-modrinth');
+    ipcMain.handle('sytronic:minecraft:search-modrinth', (_event, input) => ({
+      hits: [{
+        projectId: 'demo-project', slug: 'demo-project', title: 'Demo Project', description: 'Fixture search result',
+        author: 'Tester', downloads: 123, iconUrl: null, categories: ['fabric'], versions: ['1.20.1'],
+      }],
+      totalHits: 1, loader: 'fabric', gameVersion: '1.20.1', projectType: input?.projectType || 'mod',
+    }));
+  });
+  await modal().locator('.choice-card').last().click();
+  await page.waitForSelector('#modrinth-search');
+  assert.deepEqual(await page.locator('.modrinth-types button').allTextContents(), ['MODs', 'Resource packs', 'Shaders', 'Modpacks']);
+  await page.locator('#modrinth-type-modpack').click();
+  const modrinthHit = page.locator('.modrinth-result').first();
+  await modrinthHit.waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await modrinthHit.innerText(), /Demo Project/);
+  await page.locator('#modrinth-back').click();
+  await page.waitForSelector('#modrinth-search', { state: 'detached' });
   await app.evaluate(({ dialog }, jarPath) => {
     globalThis.__sytronicTestDialogPath = jarPath;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [globalThis.__sytronicTestDialogPath] });

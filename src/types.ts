@@ -49,7 +49,12 @@ export interface Mod {
   modLoaders?: string[];
   requiredMods?: string[];
   modRequirements?: { id: string; range: string }[];
+  optionalMods?: { id: string; range: string }[];
+  incompatibleMods?: { id: string; range: string }[];
   mcVersion?: string;
+  modrinthProjectId?: string;
+  modrinthProjectType?: 'mod' | 'resourcepack' | 'shader';
+  modrinthVersionNumber?: string;
 }
 
 export interface ActivityEntry {
@@ -157,7 +162,7 @@ export interface MinecraftLocalAccount {
   skinPath: string;
 }
 
-export type MinecraftLoaderType = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge' | 'liteloader' | 'optifine';
+export type MinecraftLoaderType = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'forge-optifine' | 'neoforge' | 'liteloader' | 'optifine';
 
 export interface MinecraftVersionInfo {
   id: string;
@@ -184,6 +189,7 @@ export interface ModrinthSearchResult {
   totalHits: number;
   loader: string;
   gameVersion: string;
+  projectType?: string;
 }
 
 export interface MinecraftLoginPrompt {
@@ -293,12 +299,19 @@ export interface SytronicBridge {
 
   scanMinecraftVersions(gameDir: string): Promise<MinecraftVersionInfo[]>;
   minecraftModrinthContext(profileId: string): Promise<{ loader: string; gameVersion: string }>;
-  searchModrinth(input: { query?: string; loader: string; gameVersion: string; limit?: number; offset?: number }): Promise<ModrinthSearchResult>;
-  installModrinthMod(profileId: string, projectId: string): Promise<{ added: Mod[] }>;
+  searchModrinth(input: { query?: string; loader: string; gameVersion: string; projectType?: 'mod' | 'resourcepack' | 'shader' | 'modpack'; limit?: number; offset?: number }): Promise<ModrinthSearchResult>;
+  installModrinthMod(profileId: string, projectId: string, projectType?: 'mod' | 'resourcepack' | 'shader' | 'modpack'): Promise<{ added: Mod[]; optionalSkipped?: number }>;
+  checkMinecraftContentUpdates(profileId: string): Promise<{ checked: number; updates: { id: string; name: string; projectId: string; projectType: 'mod' | 'resourcepack' | 'shader'; currentVersion: string; latestVersion: string; enabled: boolean }[] }>;
+  getLatestMinecraftCrash(profileId: string): Promise<{ path: string; fileName: string; modifiedAt: number; description: string; excerpt: string } | null>;
+  openMinecraftLogs(profileId: string): Promise<boolean>;
+  openMinecraftCrashReport(profileId: string): Promise<boolean>;
   detectAnimeLoader(input: { presetId: string; exePath?: string }): Promise<AnimeLoaderSuggestion | null>;
   importMinecraftMods(profileId: string, kind?: 'mod' | 'resourcepack' | 'shader'): Promise<ImportResult>;
   importMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; added?: Mod[] }>;
   exportMinecraftModpack(profileId: string): Promise<{ cancelled?: boolean; path?: string; files?: number }>;
+  exportHmclModpack(profileId: string): Promise<{ cancelled?: boolean; path?: string; files?: number }>;
+  exportCurseForgeModpack(profileId: string): Promise<{ cancelled?: boolean; path?: string; files?: number }>;
+  exportMcbbsModpack(profileId: string): Promise<{ cancelled?: boolean; path?: string; files?: number }>;
   startMinecraftLogin(): Promise<MinecraftLoginPrompt>;
   pollMinecraftLogin(): Promise<MinecraftLoginPoll>;
   openMinecraftLogin(): Promise<boolean>;
@@ -321,6 +334,8 @@ export interface SytronicBridge {
   cancelMinecraftDownload(): Promise<boolean>;
   pauseMinecraftDownload(): Promise<boolean>;
   downloadMatchingJava(input: { gameDir: string; versionId: string }): Promise<{ major: number; javaPath: string }>;
+  repairMinecraftVersion(input: { gameDir: string; versionId: string; source?: 'official' | 'bmclapi' }): Promise<{ repairedBaseVersion: string; selectedVersionId: string }>;
+  deleteMinecraftVersion(gameDir: string, versionId: string): Promise<{ deleted: string }>;
   setMinecraftAccountMode(mode: 'online' | 'offline'): Promise<{ mode: 'online' | 'offline'; account: MinecraftAccount | null }>;
   pickMinecraftSkin(): Promise<string | null>;
   saveMinecraftOfflineAccount(input: { username: string; skinPath: string; id?: string }): Promise<{

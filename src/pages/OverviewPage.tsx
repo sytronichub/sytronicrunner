@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, FolderOpen, Pencil, Play, Plus, Power } from 'lucide-react';
 import { useApp } from '../app-context';
 import { ActivityIcon } from '../components/ActivityIcon';
@@ -12,6 +12,30 @@ export function OverviewPage() {
   const app = useApp();
   const { activeProfile, activeMods, t, locale } = app;
   const [launching, setLaunching] = useState(false);
+  const [crash, setCrash] = useState<{ fileName: string; description: string; modifiedAt: number; excerpt: string } | null>(null);
+  const latestActivityId = app.data.workspace.activity[0]?.id;
+
+  useEffect(() => {
+    let active = true;
+    const current = activeProfile;
+    if (!current || current.presetId !== 'minecraft' || !current.minecraftDir) {
+      setCrash(null);
+      return () => {
+        active = false;
+      };
+    }
+    void (async () => {
+      try {
+        const report = await window.sytronic.getLatestMinecraftCrash(current.id);
+        if (active) setCrash(report);
+      } catch {
+        if (active) setCrash(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [activeProfile?.id, activeProfile?.minecraftDir, activeProfile?.minecraftVersion, activeProfile?.lastPlayedAt, latestActivityId]);
 
   if (!activeProfile) {
     return (
@@ -39,6 +63,7 @@ export function OverviewPage() {
   const armed = activeMods.filter((mod) => mod.enabled);
   const running = app.isRunning(profile.id);
   const recent = app.data.workspace.activity.filter((entry) => entry.profileId === profile.id).slice(0, 5);
+  const showCrash = Boolean(crash && profile.lastPlayedAt && crash.modifiedAt >= Date.parse(profile.lastPlayedAt) - 1500);
 
   const launch = async (clean = false) => {
     if (launching || running) return;
@@ -67,6 +92,22 @@ export function OverviewPage() {
       app.toast(t('toast.launchFailed'), app.cleanError(caught), 'error');
     } finally {
       setLaunching(false);
+    }
+  };
+
+  const openLogs = async () => {
+    try {
+      await window.sytronic.openMinecraftLogs(profile.id);
+    } catch (caught) {
+      app.toast(t('toast.openLogsFailed'), app.cleanError(caught), 'error');
+    }
+  };
+
+  const openCrashReport = async () => {
+    try {
+      await window.sytronic.openMinecraftCrashReport(profile.id);
+    } catch (caught) {
+      app.toast(t('toast.openCrashFailed'), app.cleanError(caught), 'error');
     }
   };
 
@@ -145,6 +186,11 @@ export function OverviewPage() {
             >
               <span>{t('overview.launchClean')}</span>
             </button>
+            {profile.presetId === 'minecraft' ? (
+              <button id="open-minecraft-logs" type="button" className="btn btn-secondary btn-compact" onClick={() => void openLogs()}>
+                {t('minecraft.openLogs')}
+              </button>
+            ) : null}
             <span className="launch-note">
               {armed.length > 0
                 ? t(armed.length === 1 ? 'overview.armedNoteOne' : 'overview.armedNoteOther', { count: armed.length })
@@ -175,6 +221,19 @@ export function OverviewPage() {
           </div>
         </dl>
       </section>
+
+      {profile.presetId === 'minecraft' && showCrash && crash ? (
+        <section className="crash-banner" role="alert">
+          <div className="crash-banner-copy">
+            <strong>{t('minecraft.crashDetected')}</strong>
+            <span>{crash.description || t('minecraft.crashUnknown')}</span>
+            <span className="crash-banner-file">{crash.fileName}</span>
+          </div>
+          <button id="open-crash-report" type="button" className="btn btn-secondary btn-compact" onClick={() => void openCrashReport()}>
+            {t('minecraft.openCrashReport')}
+          </button>
+        </section>
+      ) : null}
 
       {profile.presetId === 'minecraft' ? <MinecraftAccountPanel profile={profile} /> : null}
 

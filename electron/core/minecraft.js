@@ -458,8 +458,20 @@ export function buildMinecraftLaunch({ profile, dataDir, clean = false, session,
   let jvm = jvmArguments.length > 0
     ? expandArguments(jvmArguments, context, replacements)
     : ['-Djava.library.path=${natives_directory}', '-Dminecraft.launcher.brand=${launcher_name}', '-Dminecraft.launcher.version=${launcher_version}', '-cp', '${classpath}']
-        .map((item) => expandArgument(item, replacements));
+      .map((item) => expandArgument(item, replacements));
   jvm = jvm.filter(Boolean);
+  // Forge/NeoForge pass -DignoreList=...,${version_name}.jar to exclude the raw
+  // Minecraft client jar from the module path. For inherited profiles the jar
+  // actually on our classpath is named after the base version (for example
+  // 1.20.4.jar), not the selected loader profile. SecureJarHandler would
+  // otherwise see both the raw and patched client modules and fail with a
+  // split-package ResolutionException.
+  const actualClientJarName = path.basename(clientJar);
+  jvm = jvm.map((argument) => {
+    if (!/^-DignoreList=/i.test(argument)) return argument;
+    const entries = argument.slice('-DignoreList='.length).split(',');
+    return entries.includes(actualClientJarName) ? argument : `${argument},${actualClientJarName}`;
+  });
   if (!jvm.includes('-cp') && !jvm.includes('-classpath')) {
     jvm.push('-Djava.library.path=' + nativesDir, '-cp', classpath);
   }
@@ -730,6 +742,11 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
     try {
       const data = JSON.parse(fabricText);
       const depends = data.depends && typeof data.depends === 'object' ? data.depends : {};
+      const recommends = data.recommends && typeof data.recommends === 'object' ? data.recommends : {};
+      const incompatible = {
+        ...(data.breaks && typeof data.breaks === 'object' ? data.breaks : {}),
+        ...(data.conflicts && typeof data.conflicts === 'object' ? data.conflicts : {}),
+      };
       const builtins = new Set(['minecraft', 'fabricloader', 'java']);
       return {
         name: String(data.name || fallback.name).slice(0, 80),
@@ -744,6 +761,14 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
           .map(([id, range]) => ({ id, range: Array.isArray(range) ? range.join(' ') : String(range || '') }))
           .slice(0, 60),
         mcVersion: typeof depends.minecraft === 'string' ? depends.minecraft.slice(0, 80) : '',
+        optionalMods: Object.entries(recommends)
+          .filter(([id]) => !builtins.has(id))
+          .map(([id, range]) => ({ id, range: Array.isArray(range) ? range.join(' ') : String(range || '') }))
+          .slice(0, 60),
+        incompatibleMods: Object.entries(incompatible)
+          .filter(([id]) => !builtins.has(id))
+          .map(([id, range]) => ({ id, range: Array.isArray(range) ? range.join(' ') : String(range || '') }))
+          .slice(0, 60),
       };
     } catch {
       /* try the next descriptor */
@@ -767,6 +792,23 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
       } else if (data.depends && typeof data.depends === 'object') {
         dependEntries.push(...Object.keys(data.depends).map((id) => ({ id })));
       }
+      const extraEntries = (value) => {
+        const entries = [];
+        if (Array.isArray(value)) {
+          for (const dependency of value) {
+            if (typeof dependency === 'string') entries.push({ id: dependency });
+            else if (dependency?.id) entries.push(dependency);
+            else if (dependency && typeof dependency === 'object') {
+              entries.push(...Object.keys(dependency).map((id) => ({ id, versions: dependency[id] })));
+            }
+          }
+        } else if (value && typeof value === 'object') {
+          entries.push(...Object.keys(value).map((id) => ({ id, versions: value[id] })));
+        }
+        return entries;
+      };
+      const optionalEntries = extraEntries(data.recommends);
+      const incompatibleEntries = [...extraEntries(data.breaks), ...extraEntries(data.conflicts)];
       return {
         name: String(meta.name || fallback.name).slice(0, 80),
         author: metadataAuthors(meta.contributors),
@@ -783,6 +825,14 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
           }))
           .slice(0, 60),
         mcVersion: String(dependEntries.find((dependency) => dependency.id === 'minecraft')?.versions || '').slice(0, 80),
+        optionalMods: optionalEntries
+          .filter((dependency) => !builtins.has(dependency.id))
+          .map((dependency) => ({ id: dependency.id, range: Array.isArray(dependency.versions) ? dependency.versions.join(' ') : String(dependency.versions || '') }))
+          .slice(0, 60),
+        incompatibleMods: incompatibleEntries
+          .filter((dependency) => !builtins.has(dependency.id))
+          .map((dependency) => ({ id: dependency.id, range: Array.isArray(dependency.versions) ? dependency.versions.join(' ') : String(dependency.versions || '') }))
+          .slice(0, 60),
       };
     } catch {
       /* try the next descriptor */
@@ -802,6 +852,8 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
     const builtins = new Set(['forge', 'neoforge', 'minecraft', 'fml', 'javafml', 'lowcodefml']);
     const requiredMods = [];
     const requirements = [];
+    const optionalMods = [];
+    const incompatibleMods = [];
     let mcVersion = '';
     const dependencyBlock = /\[\[dependencies\.[^\]]+\]\]([\s\S]*?)(?=\n\[\[|$)/g;
     for (const match of tomlText.matchAll(dependencyBlock)) {
@@ -812,9 +864,18 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
         mcVersion = /^\s*versionRange\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || mcVersion;
         continue;
       }
-      if (!builtins.has(id) && /^\s*mandatory\s*=\s*true\b/im.test(block)) {
+      if (builtins.has(id)) continue;
+      const versionRange = /^\s*versionRange\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || '';
+      const dependencyType = ( /^\s*type\s*=\s*["']([^"']+)["']/mi.exec(block)?.[1] || '' ).toLowerCase();
+      const mandatoryMatch = /^\s*mandatory\s*=\s*(true|false)\b/im.exec(block);
+      const mandatory = mandatoryMatch ? mandatoryMatch[1].toLowerCase() === 'true' : dependencyType === 'required';
+      if (dependencyType === 'incompatible') {
+        incompatibleMods.push({ id, range: versionRange });
+      } else if (mandatory) {
         requiredMods.push(id);
-        requirements.push({ id, range: /^\s*versionRange\s*=\s*["']([^"']+)["']/m.exec(block)?.[1] || '' });
+        requirements.push({ id, range: versionRange });
+      } else if (dependencyType === 'optional' || mandatoryMatch?.[1].toLowerCase() === 'false' || /^\s*optional\s*=\s*true\b/im.test(block)) {
+        optionalMods.push({ id, range: versionRange });
       }
     }
     return {
@@ -827,6 +888,8 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
       requiredMods: [...new Set(requiredMods)].slice(0, 60),
       modRequirements: requirements.slice(0, 60),
       mcVersion: String(mcVersion).slice(0, 80),
+      optionalMods: optionalMods.slice(0, 60),
+      incompatibleMods: incompatibleMods.slice(0, 60),
     };
   }
   const infoText = text('mcmod.info');
@@ -845,6 +908,8 @@ export function parseMinecraftModMetadata(buffer, fileName = '') {
           requiredMods: Array.isArray(data.requiredMods) ? data.requiredMods.map(String).slice(0, 60) : [],
           modRequirements: [],
           mcVersion: String(data.mcversion || '').slice(0, 80),
+          optionalMods: [],
+          incompatibleMods: [],
         };
       }
     } catch {
@@ -893,6 +958,9 @@ export function getMinecraftModDependencyReport({ profile, mods, dataDir }) {
     missing: [],
     mismatched: [],
     conflicts: [],
+    incompatible: [],
+    optionalMismatches: [],
+    warnings: [],
   };
   const enabled = (mods || []).filter((mod) => mod.enabled && (mod.minecraftKind || 'mod') === 'mod');
   if (enabled.length === 0) return report;
@@ -952,8 +1020,30 @@ export function getMinecraftModDependencyReport({ profile, mods, dataDir }) {
         report.issues.push(`${mod.name} requires ${requirement.id} ${requirement.range}, but the armed version ${versions.join(', ')} does not satisfy it.`);
       }
     }
+    for (const incompatible of Array.isArray(mod.incompatibleMods) ? mod.incompatibleMods : []) {
+      const candidates = presentById.get(incompatible.id) || [];
+      if (candidates.length === 0) continue;
+      const hit = candidates.find((candidate) => !incompatible.range || versionSatisfies(candidate.version || '', incompatible.range));
+      if (hit) {
+        report.incompatible.push({ id: incompatible.id, by: mod.name, range: incompatible.range || '' });
+        report.issues.push(
+          `${mod.name} is incompatible with ${hit.name}${hit.version ? ` ${hit.version}` : ''}${incompatible.range ? ` (range ${incompatible.range})` : ''}. Disarm one of them.`,
+        );
+      }
+    }
+    for (const optional of Array.isArray(mod.optionalMods) ? mod.optionalMods : []) {
+      const candidates = presentById.get(optional.id) || [];
+      if (candidates.length === 0) continue;
+      if (optional.range && !candidates.some((candidate) => versionSatisfies(candidate.version || '', optional.range))) {
+        const versions = [...new Set(candidates.map((candidate) => candidate.version || '(unknown)'))];
+        const warning = `${mod.name} recommends optional MOD ${optional.id} ${optional.range}, but the armed version ${versions.join(', ')} does not match.`;
+        report.optionalMismatches.push({ id: optional.id, by: mod.name, range: optional.range, versions });
+        report.warnings.push(warning);
+      }
+    }
   }
   report.issues = [...new Set(report.issues)];
+  report.warnings = [...new Set(report.warnings)];
   return report;
 }
 

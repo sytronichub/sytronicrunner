@@ -125,7 +125,7 @@ export async function downloadModrinthDependency({ modId, range = '', loader, ga
   let response;
   try {
     response = await fetchImpl(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'Sytronic-Runner/0.6.11' },
+      headers: { Accept: 'application/json', 'User-Agent': 'Sytronic-Runner/0.6.12' },
       signal: AbortSignal.timeout(20_000),
     });
   } catch {
@@ -158,7 +158,7 @@ export async function downloadModrinthDependency({ modId, range = '', loader, ga
   let fileResponse;
   try {
     fileResponse = await fetchImpl(file.url, {
-      headers: { 'User-Agent': 'Sytronic-Runner/0.6.11' },
+      headers: { 'User-Agent': 'Sytronic-Runner/0.6.12' },
       signal: AbortSignal.timeout(60_000),
     });
   } catch {

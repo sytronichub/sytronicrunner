@@ -124,6 +124,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
   const [downloadVersionId, setDownloadVersionId] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [downloadingJava, setDownloadingJava] = useState(false);
+  const [repairingVersion, setRepairingVersion] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<MinecraftDownloadProgress | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadPaused, setDownloadPaused] = useState(false);
@@ -252,6 +253,43 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
       app.toast(t('minecraft.javaDownloadFailed'), app.cleanError(caught), 'error');
     } finally {
       setDownloadingJava(false);
+    }
+  };
+
+  const repairMinecraft = async () => {
+    if (repairingVersion || downloading || !form.minecraftDir.trim() || !form.minecraftVersion) return;
+    setRepairingVersion(true);
+    setDownloadProgress(null);
+    try {
+      const result = await window.sytronic.repairMinecraftVersion({
+        gameDir: form.minecraftDir,
+        versionId: form.minecraftVersion,
+        source: downloadSource,
+      });
+      await scanMinecraft(form.minecraftDir);
+      app.toast(
+        t('minecraft.repairComplete'),
+        t('minecraft.repairCompleteDetail', { version: result.repairedBaseVersion || form.minecraftVersion }),
+        'success',
+      );
+    } catch (caught) {
+      app.toast(t('minecraft.repairFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setRepairingVersion(false);
+      setDownloadProgress(null);
+    }
+  };
+
+  const deleteMinecraftVersion = async () => {
+    if (!form.minecraftDir.trim() || !form.minecraftVersion || repairingVersion || downloading) return;
+    if (!window.confirm(t('minecraft.deleteVersionConfirm', { version: form.minecraftVersion }))) return;
+    try {
+      await window.sytronic.deleteMinecraftVersion(form.minecraftDir, form.minecraftVersion);
+      app.toast(t('minecraft.versionDeleted'), form.minecraftVersion, 'success');
+      setForm((current) => ({ ...current, minecraftVersion: '' }));
+      await scanMinecraft(form.minecraftDir);
+    } catch (caught) {
+      app.toast(t('minecraft.deleteVersionFailed'), app.cleanError(caught), 'error');
     }
   };
 
@@ -810,6 +848,33 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                       })}
                     </p>
                   ) : null}
+                  {form.minecraftVersion ? (
+                    <div className="minecraft-version-actions">
+                      <button
+                        id="mc-repair-version"
+                        type="button"
+                        className="btn btn-secondary btn-compact"
+                        disabled={downloading || repairingVersion || scanningMinecraft}
+                        onClick={() => void repairMinecraft()}
+                      >
+                        {repairingVersion ? <Spinner size={13} /> : null}
+                        <span>{repairingVersion ? t('minecraft.repairingVersion') : t('minecraft.repairVersion')}</span>
+                      </button>
+                      <button
+                        id="mc-delete-version"
+                        type="button"
+                        className="btn btn-danger-quiet btn-compact"
+                        disabled={downloading || repairingVersion || scanningMinecraft || Boolean(profile && profile.minecraftVersion === form.minecraftVersion)}
+                        title={profile && profile.minecraftVersion === form.minecraftVersion ? t('minecraft.deleteVersionSaveFirst') : undefined}
+                        onClick={() => void deleteMinecraftVersion()}
+                      >
+                        {t('minecraft.deleteVersion')}
+                      </button>
+                      {repairingVersion && downloadProgress ? (
+                        <span className="field-help minecraft-repair-progress">{downloadPhaseLabel} {downloadPercent}%</span>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {minecraftScanError ? <p className="field-help field-help--error">{minecraftScanError}</p> : null}
                 </div>
               </>
@@ -905,6 +970,7 @@ export function GameModal({ profile, onClose }: { profile: GameProfile | null; o
                           <option value="fabric">{t('minecraft.loaderFabric')}</option>
                           <option value="quilt">{t('minecraft.loaderQuilt')}</option>
                           <option value="forge">{t('minecraft.loaderForge')}</option>
+                          <option value="forge-optifine">{t('minecraft.loaderForgeOptiFine')}</option>
                           <option value="neoforge">{t('minecraft.loaderNeoForge')}</option>
                           <option value="optifine">{t('minecraft.loaderOptiFine')}</option>
                           <option value="liteloader">{t('minecraft.loaderLiteLoader')}</option>

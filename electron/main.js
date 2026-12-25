@@ -13,7 +13,7 @@ import {
   downloadReleaseAsset,
   prepareUpdateInstaller,
 } from './core/update-installer.js';
-import { isMinecraftProfile, listMinecraftVersions, minecraftLoaderInfo, requiredJavaMajorForVersion } from './core/minecraft.js';
+import { isMinecraftProfile, listMinecraftVersions, minecraftBaseVersion, minecraftGameDirectory, minecraftLoaderInfo, requiredJavaMajorForVersion } from './core/minecraft.js';
 import { searchModrinth } from './core/modrinth.js';
 import { MinecraftAuthManager } from './core/minecraft-auth.js';
 import { detectAnimeLoader } from './core/anime-detect.js';
@@ -498,7 +498,7 @@ function registerIpc() {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Import Minecraft modpack',
       properties: ['openFile'],
-      filters: [{ name: 'Modrinth or HMCL modpack', extensions: ['mrpack', 'zip'] }],
+      filters: [{ name: 'Minecraft modpack', extensions: ['mrpack', 'zip'] }],
     });
     if (result.canceled || !result.filePaths[0]) return { cancelled: true };
     return service.importMinecraftModpack(profileId, result.filePaths[0]);
@@ -515,6 +515,39 @@ function registerIpc() {
     return service.exportMinecraftModpack(profileId, result.filePath);
   });
 
+  handle('dialog:export-hmcl-modpack', async (profileId) => {
+    const profile = service.profile(profileId);
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export HMCL modpack',
+      defaultPath: `${String(profile.name || 'Minecraft').replace(/[<>:"/\\|?*]/g, '_')}.zip`,
+      filters: [{ name: 'HMCL modpack', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePath) return { cancelled: true };
+    return service.exportHmclModpack(profileId, result.filePath);
+  });
+
+  handle('dialog:export-curseforge-modpack', async (profileId) => {
+    const profile = service.profile(profileId);
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export CurseForge modpack',
+      defaultPath: `${String(profile.name || 'Minecraft').replace(/[<>:"/\\|?*]/g, '_')}.zip`,
+      filters: [{ name: 'CurseForge modpack', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePath) return { cancelled: true };
+    return service.exportCurseForgeModpack(profileId, result.filePath);
+  });
+
+  handle('dialog:export-mcbbs-modpack', async (profileId) => {
+    const profile = service.profile(profileId);
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export MCBBS modpack',
+      defaultPath: `${String(profile.name || 'Minecraft').replace(/[<>:"/\\|?*]/g, '_')}-mcbbs.zip`,
+      filters: [{ name: 'MCBBS modpack', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePath) return { cancelled: true };
+    return service.exportMcbbsModpack(profileId, result.filePath);
+  });
+
   handle('minecraft:scan', (gameDir) => listMinecraftVersions(gameDir));
   handle('minecraft:modrinth-context', (profileId) => {
     const profile = service.profile(profileId);
@@ -522,7 +555,25 @@ function registerIpc() {
     return minecraftLoaderInfo(profile);
   });
   handle('minecraft:search-modrinth', (input) => searchModrinth(input || {}));
-  handle('minecraft:install-modrinth', (profileId, projectId) => service.installModrinthProject(profileId, String(projectId || '')));
+  handle('minecraft:install-modrinth', (profileId, projectId, projectType = 'mod') => service.installModrinthProject(profileId, String(projectId || ''), projectType || 'mod'));
+  handle('minecraft:check-updates', (profileId) => service.checkMinecraftContentUpdates(profileId));
+  handle('minecraft:latest-crash', (profileId) => service.latestMinecraftCrashReport(profileId));
+  handle('minecraft:open-logs', async (profileId) => {
+    const profile = service.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Logs are only available for Minecraft profiles.');
+    const logsDir = path.join(minecraftGameDirectory(profile), 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const error = await shell.openPath(logsDir);
+    if (error) throw new Error(error);
+    return true;
+  });
+  handle('minecraft:open-crash-report', async (profileId) => {
+    const report = service.latestMinecraftCrashReport(profileId);
+    if (!report) throw new Error('No Minecraft crash report was found.');
+    const error = await shell.openPath(report.path);
+    if (error) throw new Error(error);
+    return true;
+  });
   handle('game:detect-anime-loader', (input) => detectAnimeLoader(input || {}));
 
   handle('minecraft:manifest', () => fetchMinecraftManifest());
@@ -590,6 +641,58 @@ function registerIpc() {
     minecraftDownloadAbortReason = 'pause';
     minecraftDownloadAbort.abort();
     return true;
+  });
+
+  handle('minecraft:repair-version', async (input = {}) => {
+    const gameDir = String(input.gameDir || '');
+    const versionId = String(input.versionId || '');
+    if (!gameDir || !path.isAbsolute(gameDir)) throw new Error('Choose a Minecraft game folder first.');
+    if (!versionId) throw new Error('Choose an installed Minecraft version first.');
+    if (minecraftDownloadAbort) throw new Error('A Minecraft download is already in progress.');
+    const root = path.resolve(gameDir);
+    const baseVersion = minecraftBaseVersion(root, versionId);
+    const controller = new AbortController();
+    minecraftDownloadAbort = controller;
+    minecraftDownloadAbortReason = null;
+    let lastSent = 0;
+    const sendProgress = (progress) => {
+      const now = Date.now();
+      if (now - lastSent > 150 || progress.phase === 'done' || progress.current >= progress.total) {
+        lastSent = now;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('sytronic:minecraft-download-progress', progress);
+        }
+      }
+    };
+    try {
+      const source = input.source === 'bmclapi' ? 'bmclapi' : 'official';
+      const result = await downloadMinecraftVersion({ versionId: baseVersion, gameDir: root, onProgress: sendProgress, source, signal: controller.signal });
+      return { ...result, repairedBaseVersion: baseVersion, selectedVersionId: versionId };
+    } finally {
+      if (minecraftDownloadAbort === controller) minecraftDownloadAbort = null;
+      if (minecraftDownloadAbort === null) minecraftDownloadAbortReason = null;
+    }
+  });
+
+  handle('minecraft:delete-version', (gameDir, versionId) => {
+    const root = path.resolve(String(gameDir || ''));
+    const id = String(versionId || '');
+    if (!gameDir || !path.isAbsolute(String(gameDir))) throw new Error('Choose a Minecraft game folder first.');
+    if (!id || path.basename(id) !== id || id === '.' || id === '..') throw new Error('Invalid Minecraft version id.');
+    if (service.running.size > 0) throw new Error('Close running games before deleting a Minecraft version.');
+    const versionsDir = path.join(root, 'versions');
+    const target = path.resolve(versionsDir, id);
+    if (!target.startsWith(path.resolve(versionsDir) + path.sep) || !fs.existsSync(target)) throw new Error('That Minecraft version folder was not found.');
+    const installed = listMinecraftVersions(root);
+    if (!installed.some((version) => version.id === id)) throw new Error('That Minecraft version was not found in the installed version list.');
+    const dependents = installed.filter((version) => version.inheritsFrom === id);
+    if (dependents.length > 0) {
+      throw new Error(`Other installed versions depend on ${id}: ${dependents.map((version) => version.id).join(', ')}. Delete those versions first.`);
+    }
+    const usedBy = service.store.state.profiles.filter((profile) => isMinecraftProfile(profile) && profile.minecraftDir && path.resolve(profile.minecraftDir) === root && profile.minecraftVersion === id);
+    if (usedBy.length > 0) throw new Error(`Version ${id} is selected by profile(s): ${usedBy.map((profile) => profile.name).join(', ')}. Choose another version first.`);
+    fs.rmSync(target, { recursive: true, force: true });
+    return { deleted: id };
   });
 
   handle('minecraft:download-java', async (input = {}) => {

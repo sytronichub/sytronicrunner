@@ -20,6 +20,7 @@ import {
   getMinecraftModDependencyReport,
   isMinecraftProfile,
   minecraftBaseVersion,
+  minecraftGameDirectory,
   minecraftLoaderInfo,
   parseMinecraftModMetadata,
   parseMinecraftResourcePackMetadata,
@@ -29,6 +30,7 @@ import {
 } from './minecraft.js';
 import { downloadModrinthDependency, versionSatisfies } from './minecraft-dependencies.js';
 import { fetchModrinthProjectFile } from './modrinth.js';
+import { fetchCurseForgeFile } from './curseforge.js';
 import { LANGUAGE_SETTINGS, normalizeLanguage } from '../../shared/i18n.js';
 import {
   clampText,
@@ -39,7 +41,7 @@ import {
 } from './util.js';
 
 export class RunnerService extends EventEmitter {
-  constructor({ store, dataDir, resourcesDir, version = '0.6.11', systemLanguage = 'en' }) {
+  constructor({ store, dataDir, resourcesDir, version = '0.6.12', systemLanguage = 'en' }) {
     super();
     this.store = store;
     this.dataDir = dataDir;
@@ -348,6 +350,8 @@ export class RunnerService extends EventEmitter {
           modLoaders: contentKind === 'mod' ? metadata.loaders || [] : [],
           requiredMods: contentKind === 'mod' ? metadata.requiredMods || [] : [],
           modRequirements: contentKind === 'mod' ? metadata.modRequirements || [] : [],
+          optionalMods: contentKind === 'mod' ? metadata.optionalMods || [] : [],
+          incompatibleMods: contentKind === 'mod' ? metadata.incompatibleMods || [] : [],
           mcVersion: contentKind === 'mod' ? metadata.mcVersion || '' : '',
           installedAt: now,
           source: 'local',
@@ -464,6 +468,14 @@ export class RunnerService extends EventEmitter {
       if (!activeRun || activeRun.child !== child) return;
       this.running.delete(profileId);
       const elapsed = formatDuration(Date.now() - startedAt);
+      let crashReport = null;
+      if (isMinecraftProfile(profile)) {
+        try {
+          crashReport = this.latestMinecraftCrashReport(profileId, startedAt - 1500);
+        } catch {
+          crashReport = null;
+        }
+      }
       this.store.log(
         'launch',
         error ? 'Session ended with an error' : 'Session closed',
@@ -471,13 +483,60 @@ export class RunnerService extends EventEmitter {
           ? `${profile.name} · ${error.message}`
           : `${profile.name} · ${elapsed} · exit code ${code ?? 'n/a'}${signal ? ` · ${signal}` : ''}`,
       );
+      if (crashReport) {
+        this.store.log(
+          'launch',
+          'Crash report detected',
+          `${profile.name} · ${crashReport.description || crashReport.fileName} · ${crashReport.fileName}`,
+          profileId,
+        );
+      }
       this.store.save();
-      this.emit('launch-exit', { profileId, code, signal, error });
+      this.emit('launch-exit', { profileId, code, signal, error, crashReport });
       this.emitChanged();
     };
     child.once('exit', (code, signal) => finish(code, signal));
     child.once('error', (error) => finish(null, null, error));
     return { profileId, pid: child.pid };
+  }
+
+  latestMinecraftCrashReport(profileId, afterMs = 0) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) return null;
+    let gameDir;
+    try {
+      gameDir = minecraftGameDirectory(profile);
+    } catch {
+      gameDir = profile.minecraftDir || '';
+    }
+    if (!gameDir) return null;
+    const directory = path.join(gameDir, 'crash-reports');
+    let names = [];
+    try {
+      names = fs.readdirSync(directory).filter((name) => name.toLowerCase().endsWith('.txt'));
+    } catch {
+      return null;
+    }
+    let best = null;
+    for (const name of names) {
+      try {
+        const full = path.join(directory, name);
+        const stat = fs.statSync(full);
+        if (!stat.isFile() || stat.mtimeMs < afterMs) continue;
+        if (!best || stat.mtimeMs > best.modifiedAt) best = { path: full, fileName: name, modifiedAt: stat.mtimeMs };
+      } catch {
+        /* skip an unreadable report */
+      }
+    }
+    if (!best) return null;
+    let excerpt = '';
+    try {
+      excerpt = fs.readFileSync(best.path, 'utf8').slice(0, 6000);
+    } catch {
+      excerpt = '';
+    }
+    const description = /^Description:\s*(.+)$/m.exec(excerpt)?.[1]?.trim() || '';
+    return { ...best, description, excerpt };
   }
 
   async spawnTracked(profile, command, args, cwd, detail) {
@@ -530,6 +589,8 @@ export class RunnerService extends EventEmitter {
     }
     const baseVersion = minecraftBaseVersion(profile.minecraftDir, profile.minecraftVersion);
     let index = null;
+    const externalModpackFiles = [];
+    let optionalSkipped = 0;
     if (archive['modrinth.index.json']) {
       try {
         index = JSON.parse(Buffer.from(archive['modrinth.index.json']).toString('utf8'));
@@ -570,8 +631,61 @@ export class RunnerService extends EventEmitter {
           throw new Error(`This HMCL modpack uses ${expected}, but the selected profile uses ${info.loader}. Choose a profile with a matching mod loader.`);
         }
       }
+    } else if (archive['mcbbs.packmeta']) {
+      let manifest;
+      try {
+        manifest = JSON.parse(Buffer.from(archive['mcbbs.packmeta']).toString('utf8'));
+      } catch {
+        throw new Error('This MCBBS modpack metadata could not be read.');
+      }
+      const addons = Array.isArray(manifest?.addons) ? manifest.addons : [];
+      const gameAddon = addons.find((addon) => String(addon?.id || '').toLowerCase() === 'game');
+      if (gameAddon?.version && String(gameAddon.version) !== String(baseVersion)) {
+        throw new Error(`This MCBBS modpack targets Minecraft ${gameAddon.version}, but the selected profile uses ${baseVersion}.`);
+      }
+      const loaderAddon = addons.find((addon) => ['fabric', 'quilt', 'forge', 'neoforge'].includes(String(addon?.id || '').toLowerCase()));
+      if (loaderAddon) {
+        const expected = String(loaderAddon.id).toLowerCase();
+        const info = minecraftLoaderInfo(profile);
+        if (info.loader !== expected) {
+          throw new Error(`This MCBBS modpack uses ${expected}, but the selected profile uses ${info.loader}. Choose a profile with a matching mod loader.`);
+        }
+      }
+      for (const entry of Array.isArray(manifest?.files) ? manifest.files : []) {
+        if (String(entry?.type || '').toLowerCase() !== 'curse') continue;
+        const file = await fetchCurseForgeFile({ projectId: entry?.projectID, fileId: entry?.fileID });
+        externalModpackFiles.push({ kind: file.kind, fileName: file.fileName, bytes: file.bytes });
+      }
+    } else if (archive['manifest.json']) {
+      let manifest;
+      try {
+        manifest = JSON.parse(Buffer.from(archive['manifest.json']).toString('utf8'));
+      } catch {
+        throw new Error('This CurseForge modpack manifest could not be read.');
+      }
+      const targetVersion = manifest?.minecraft?.version;
+      if (targetVersion && String(targetVersion) !== String(baseVersion)) {
+        throw new Error(`This CurseForge modpack targets Minecraft ${targetVersion}, but the selected profile uses ${baseVersion}.`);
+      }
+      const loaderEntry = (Array.isArray(manifest?.minecraft?.modLoaders) ? manifest.minecraft.modLoaders : [])
+        .find((entry) => entry?.primary) || (Array.isArray(manifest?.minecraft?.modLoaders) ? manifest.minecraft.modLoaders[0] : null);
+      const expectedLoader = String(loaderEntry?.id || '').split('-')[0].toLowerCase();
+      if (['fabric', 'quilt', 'forge', 'neoforge'].includes(expectedLoader)) {
+        const info = minecraftLoaderInfo(profile);
+        if (info.loader !== expectedLoader) {
+          throw new Error(`This CurseForge modpack uses ${expectedLoader}, but the selected profile uses ${info.loader}. Choose a profile with a matching mod loader.`);
+        }
+      }
+      for (const entry of Array.isArray(manifest?.files) ? manifest.files : []) {
+        if (entry?.required === false) {
+          optionalSkipped += 1;
+          continue;
+        }
+        const file = await fetchCurseForgeFile({ projectId: entry?.projectID, fileId: entry?.fileID });
+        externalModpackFiles.push({ kind: file.kind, fileName: file.fileName, bytes: file.bytes });
+      }
     } else {
-      throw new Error('This archive is neither a Modrinth .mrpack nor an HMCL modpack (modpack.json missing).');
+      throw new Error('This archive is not a supported Modrinth, HMCL, CurseForge, or MCBBS modpack.');
     }
     const units = [];
     for (const [name, bytes] of Object.entries(archive)) {
@@ -579,6 +693,7 @@ export class RunnerService extends EventEmitter {
       const kind = this.modpackKind(name);
       if (kind) units.push({ kind, fileName: path.basename(name), bytes: Buffer.from(bytes) });
     }
+    for (const file of externalModpackFiles) units.push(file);
     for (const entry of Array.isArray(index?.files) ? index.files : []) {
       const kind = this.modpackKind(entry?.path);
       if (!kind) continue;
@@ -586,7 +701,7 @@ export class RunnerService extends EventEmitter {
       if (!/^https:\/\//.test(url)) throw new Error('A modpack file has an unsupported download URL.');
       let response;
       try {
-        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.11' }, signal: AbortSignal.timeout(60_000) });
+        response = await fetch(url, { headers: { 'User-Agent': 'Sytronic-Runner/0.6.12' }, signal: AbortSignal.timeout(60_000) });
       } catch {
         throw new Error('Could not download a file referenced by the modpack.');
       }
@@ -613,39 +728,69 @@ export class RunnerService extends EventEmitter {
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
-    this.store.log('mod', 'Modpack imported', `${added.length} items from ${path.basename(sourcePath)} · ${profile.name}`);
+    this.store.log(
+      'mod',
+      'Modpack imported',
+      `${added.length} items from ${path.basename(sourcePath)}${optionalSkipped > 0 ? ` · ${optionalSkipped} optional files skipped` : ''} · ${profile.name}`,
+    );
     this.store.save();
     this.emitChanged();
-    return { added };
+    return { added, optionalSkipped };
   }
 
-  async installModrinthProject(profileId, projectId) {
+  async installModrinthProject(profileId, projectId, projectType = 'mod') {
     const profile = this.profile(profileId);
-    if (!isMinecraftProfile(profile)) throw new Error('Online MODs can only be installed into a Minecraft profile.');
+    if (!isMinecraftProfile(profile)) throw new Error('Online content can only be installed into a Minecraft profile.');
     this.ensureNotRunning(profileId);
+    const kind = ['resourcepack', 'shader', 'modpack'].includes(projectType) ? projectType : 'mod';
     const info = minecraftLoaderInfo(profile);
-    if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader)) {
+    if ((kind === 'mod' || kind === 'modpack') && !['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader)) {
       throw new Error('Online MOD search needs a Fabric, Quilt, Forge, or NeoForge profile. Choose a MOD base first.');
     }
+    if (!info.gameVersion) throw new Error('Choose a Minecraft version for this profile first.');
     const file = await fetchModrinthProjectFile({
       projectId: String(projectId || ''),
       loader: info.loader,
       gameVersion: info.gameVersion,
+      kind,
     });
-    if (!file) throw new Error('No Modrinth file is compatible with this profile’s Minecraft version and loader.');
+    if (!file) throw new Error(`No Modrinth ${kind === 'mod' ? 'MOD' : kind === 'shader' ? 'shader pack' : kind === 'modpack' ? 'modpack' : 'resource pack'} is compatible with this profile.`);
     const tempDir = path.join(this.dataDir, 'modrinth-temp');
     const tempFile = path.join(tempDir, path.basename(file.filename));
     fs.mkdirSync(tempDir, { recursive: true });
     fs.writeFileSync(tempFile, file.bytes);
     try {
-      const imported = this.importMinecraftMods(profileId, [tempFile], 'mod');
+      if (kind === 'modpack') {
+        const imported = await this.importMinecraftModpack(profileId, tempFile);
+        this.store.log(
+          'mod',
+          'Modpack installed from Modrinth',
+          `${imported.added.length} items · ${file.versionNumber || 'latest'} · ${profile.name}`,
+          profileId,
+        );
+        this.store.save();
+        this.emitChanged();
+        return { added: imported.added, optionalSkipped: imported.optionalSkipped };
+      }
+      const imported = this.importMinecraftMods(profileId, [tempFile], kind);
       const added = imported.added[0];
       if (added) {
         added.enabled = true;
+        added.modrinthProjectId = file.projectId;
+        added.modrinthProjectType = kind;
+        added.modrinthVersionNumber = file.versionNumber || '';
+        for (const existing of this.store.state.mods) {
+          if (existing.profileId !== profileId || existing.id === added.id || !existing.enabled) continue;
+          const sameModId = kind === 'mod' && added.modId && existing.modId === added.modId;
+          const sameOnlineProject = existing.modrinthProjectId && existing.modrinthProjectId === file.projectId;
+          if (sameModId || sameOnlineProject) {
+            existing.enabled = false;
+          }
+        }
         this.store.save();
         this.store.log(
           'mod',
-          'MOD installed from Modrinth',
+          kind === 'mod' ? 'MOD installed from Modrinth' : kind === 'shader' ? 'Shader pack installed from Modrinth' : 'Resource pack installed from Modrinth',
           `${added.name} · ${file.versionNumber || 'latest'} · ${profile.name}`,
           profileId,
         );
@@ -660,6 +805,46 @@ export class RunnerService extends EventEmitter {
         /* ignore */
       }
     }
+  }
+
+  async checkMinecraftContentUpdates(profileId) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Online content updates are only available for Minecraft profiles.');
+    const info = minecraftLoaderInfo(profile);
+    const supported = ['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader);
+    const tracked = this.store.state.mods.filter(
+      (mod) => mod.profileId === profileId && mod.enabled && mod.modrinthProjectId && ['mod', 'resourcepack', 'shader'].includes(mod.modrinthProjectType || 'mod'),
+    );
+    const updates = [];
+    for (const mod of tracked) {
+      const kind = mod.modrinthProjectType || 'mod';
+      if (kind === 'mod' && !supported) continue;
+      try {
+        const latest = await fetchModrinthProjectFile({
+          projectId: mod.modrinthProjectId,
+          loader: info.loader,
+          gameVersion: info.gameVersion,
+          kind,
+          download: false,
+        });
+        if (!latest?.versionNumber) continue;
+        const current = String(mod.modrinthVersionNumber || mod.version || '');
+        if (latest.versionNumber !== current) {
+          updates.push({
+            id: mod.id,
+            name: mod.name,
+            projectId: mod.modrinthProjectId,
+            projectType: kind,
+            currentVersion: current,
+            latestVersion: latest.versionNumber,
+            enabled: Boolean(mod.enabled),
+          });
+        }
+      } catch {
+        /* a single project lookup failure should not block checking the rest */
+      }
+    }
+    return { checked: tracked.length, updates };
   }
 
   exportMinecraftModpack(profileId, destination) {
@@ -705,6 +890,158 @@ export class RunnerService extends EventEmitter {
     return { path: destination, files: count };
   }
 
+  exportHmclModpack(profileId, destination) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Only Minecraft profiles can be exported as an HMCL modpack.');
+    this.ensureNotRunning(profileId);
+    if (path.extname(String(destination || '')).toLowerCase() !== '.zip') destination = `${destination}.zip`;
+    const info = minecraftLoaderInfo(profile);
+    const baseVersion = info.gameVersion;
+    const selectedId = String(profile.minecraftVersion || '');
+    let loaderVersion = '';
+    if (info.loader === 'fabric') loaderVersion = /^fabric-loader-([^-]+)-/.exec(selectedId)?.[1] || '';
+    else if (info.loader === 'quilt') loaderVersion = /^quilt-loader-([^-]+)-/.exec(selectedId)?.[1] || '';
+    else if (info.loader === 'forge') loaderVersion = /-forge-(.+)$/.exec(selectedId)?.[1] || '';
+    else if (info.loader === 'neoforge') loaderVersion = /^neoforge-(.+)$/.exec(selectedId)?.[1] || '';
+    const patches = [{ id: 'game', version: baseVersion }];
+    if (['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader)) {
+      patches.push(loaderVersion ? { id: info.loader, version: loaderVersion } : { id: info.loader });
+    }
+    const archive = {};
+    const used = new Set();
+    let count = 0;
+    for (const mod of this.store.state.mods.filter((item) => item.profileId === profileId)) {
+      const kind = mod.minecraftKind || 'mod';
+      const fileName = String(mod.fileName || '');
+      if (!fileName) continue;
+      const source = path.join(this.dataDir, 'library', profileId, mod.id, fileName);
+      if (!fs.existsSync(source)) continue;
+      const folder = kind === 'resourcepack' ? 'resourcepacks' : kind === 'shader' ? 'shaderpacks' : 'mods';
+      let archiveName = `minecraft/${folder}/${fileName}`;
+      let suffix = 1;
+      while (used.has(archiveName.toLowerCase())) {
+        const extension = path.extname(fileName);
+        archiveName = `minecraft/${folder}/${path.basename(fileName, extension)}_${suffix}${extension}`;
+        suffix += 1;
+      }
+      used.add(archiveName.toLowerCase());
+      archive[archiveName] = new Uint8Array(fs.readFileSync(source));
+      count += 1;
+    }
+    archive['modpack.json'] = strToU8(JSON.stringify({
+      name: profile.name,
+      version: '1.0.0',
+      gameVersion: baseVersion,
+      author: 'Sytronic Runner',
+      description: 'Exported from Sytronic Runner',
+    }, null, 2));
+    archive['minecraft/pack.json'] = strToU8(JSON.stringify({
+      id: profile.name || 'modpack',
+      inheritsFrom: baseVersion,
+      patches,
+    }, null, 2));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, zipSync(archive));
+    this.store.log('mod', 'HMCL modpack exported', `${count} items · ${profile.name} · ${path.basename(destination)}`, profile.id);
+    this.store.save();
+    this.emitChanged();
+    return { path: destination, files: count };
+  }
+
+  modpackLoaderInfo(profile) {
+    const info = minecraftLoaderInfo(profile);
+    const selectedId = String(profile.minecraftVersion || '');
+    let loaderVersion = '';
+    if (info.loader === 'fabric') loaderVersion = /^fabric-loader-([^-]+)-/.exec(selectedId)?.[1] || '';
+    else if (info.loader === 'quilt') loaderVersion = /^quilt-loader-([^-]+)-/.exec(selectedId)?.[1] || '';
+    else if (info.loader === 'forge') loaderVersion = /-forge-(.+)$/.exec(selectedId)?.[1] || '';
+    else if (info.loader === 'neoforge') loaderVersion = /^neoforge-(.+)$/.exec(selectedId)?.[1] || '';
+    return { ...info, selectedId, loaderVersion };
+  }
+
+  collectModpackOverrides(profileId, prefix) {
+    const archive = {};
+    const used = new Set();
+    let count = 0;
+    for (const mod of this.store.state.mods.filter((item) => item.profileId === profileId)) {
+      const kind = mod.minecraftKind || 'mod';
+      const fileName = String(mod.fileName || '');
+      if (!fileName) continue;
+      const source = path.join(this.dataDir, 'library', profileId, mod.id, fileName);
+      if (!fs.existsSync(source)) continue;
+      const folder = kind === 'resourcepack' ? 'resourcepacks' : kind === 'shader' ? 'shaderpacks' : 'mods';
+      let archiveName = `${prefix}/${folder}/${fileName}`;
+      let suffix = 1;
+      while (used.has(archiveName.toLowerCase())) {
+        const extension = path.extname(fileName);
+        archiveName = `${prefix}/${folder}/${path.basename(fileName, extension)}_${suffix}${extension}`;
+        suffix += 1;
+      }
+      used.add(archiveName.toLowerCase());
+      archive[archiveName] = new Uint8Array(fs.readFileSync(source));
+      count += 1;
+    }
+    return { archive, count };
+  }
+
+  exportCurseForgeModpack(profileId, destination) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Only Minecraft profiles can be exported as a CurseForge modpack.');
+    this.ensureNotRunning(profileId);
+    if (path.extname(String(destination || '')).toLowerCase() !== '.zip') destination = `${destination}.zip`;
+    const info = this.modpackLoaderInfo(profile);
+    if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(info.loader)) {
+      throw new Error('CurseForge export needs a Fabric, Quilt, Forge, or NeoForge profile.');
+    }
+    const { archive, count } = this.collectModpackOverrides(profileId, 'overrides');
+    archive['manifest.json'] = strToU8(JSON.stringify({
+      manifestType: 'minecraftModpack',
+      manifestVersion: 1,
+      name: profile.name,
+      version: '1.0.0',
+      author: 'Sytronic Runner',
+      files: [],
+      overrides: 'overrides',
+      minecraft: {
+        version: info.gameVersion,
+        modLoaders: [{ id: `${info.loader}-${info.loaderVersion}`, primary: true }],
+      },
+    }, null, 2));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, zipSync(archive));
+    this.store.log('mod', 'CurseForge modpack exported', `${count} items · ${profile.name} · ${path.basename(destination)}`, profile.id);
+    this.store.save();
+    this.emitChanged();
+    return { path: destination, files: count };
+  }
+
+  exportMcbbsModpack(profileId, destination) {
+    const profile = this.profile(profileId);
+    if (!isMinecraftProfile(profile)) throw new Error('Only Minecraft profiles can be exported as an MCBBS modpack.');
+    this.ensureNotRunning(profileId);
+    if (path.extname(String(destination || '')).toLowerCase() !== '.zip') destination = `${destination}.zip`;
+    const info = this.modpackLoaderInfo(profile);
+    const { archive, count } = this.collectModpackOverrides(profileId, 'overrides');
+    const addons = [{ id: 'game', version: info.gameVersion }];
+    if (info.loaderVersion) addons.push({ id: info.loader, version: info.loaderVersion });
+    archive['mcbbs.packmeta'] = strToU8(JSON.stringify({
+      manifestType: 'minecraftModpack',
+      manifestVersion: 2,
+      name: profile.name,
+      version: '1.0.0',
+      author: 'Sytronic Runner',
+      description: 'Exported from Sytronic Runner',
+      addons,
+      files: [],
+    }, null, 2));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, zipSync(archive));
+    this.store.log('mod', 'MCBBS modpack exported', `${count} items · ${profile.name} · ${path.basename(destination)}`, profile.id);
+    this.store.save();
+    this.emitChanged();
+    return { path: destination, files: count };
+  }
+
   async resolveMinecraftMissingMods(profile) {
     let report = getMinecraftModDependencyReport({
       profile,
@@ -734,6 +1071,9 @@ export class RunnerService extends EventEmitter {
             const replacement = imported.added[0];
             if (replacement) {
               replacement.enabled = true;
+              replacement.modrinthProjectId = found.projectId;
+              replacement.modrinthProjectType = 'mod';
+              replacement.modrinthVersionNumber = found.versionNumber || '';
               for (const existing of this.store.state.mods) {
                 if (
                   existing.profileId === profile.id &&
@@ -802,6 +1142,9 @@ export class RunnerService extends EventEmitter {
           const mod = imported.added[0];
           if (mod) {
             mod.enabled = true;
+            mod.modrinthProjectId = found.projectId;
+            mod.modrinthProjectType = 'mod';
+            mod.modrinthVersionNumber = found.versionNumber || '';
             this.store.save();
             this.store.log(
               'mod',
