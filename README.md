@@ -49,7 +49,7 @@ The homepage app previews are responsive **HTML/CSS recreations** of the real Sy
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.17-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.18-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -191,6 +191,11 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - When signed in, the sidebar **Account** icon and the account hero use the user's avatar: the Hub avatar, or the Microsoft Graph photo fetched during Microsoft device-code sign-in (scope `User.Read`). If no photo is available, an initial-letter avatar is shown instead.
 - Game records and presence remain in Sytronic Cloud D1. Hub reads the shared summary server-to-server and does not store a copy. Hub sign-in/linking and Microsoft sign-in/binding live in `F:\SYHubNew\sytronichub`; setup notes are in `cloud/README.md` and `docs/RUNNER-SSO.md` there.
 
+## 0.6.18 highlights
+
+- Account sign-in buttons, login-method badge and account-binding rows now use the official Microsoft four-square logo and the Sytronic Hub logo.
+- The Linked Hub account is presented as **Sytronic Account** in Runner; Hub-profile sharing references remain labelled Hub.
+
 ## 0.6.17 highlights
 
 - Optional Sytronic Cloud account with Microsoft or Sytronic Hub sign-in, account-binding details, encrypted local account state and text configuration backups.
@@ -254,7 +259,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.17` matches the `v0.6.17` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.18` matches the `v0.6.18` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.

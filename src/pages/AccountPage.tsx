@@ -6,7 +6,6 @@ import {
   Copy,
   ExternalLink,
   Link2,
-  LogIn,
   LogOut,
   RefreshCw,
   RotateCcw,
@@ -21,6 +20,31 @@ import { Spinner } from '../components/ui';
 import { formatBytes, formatDate } from '../lib/format';
 import type { CloudBackupSummary, CloudLoginPrompt, CloudOverview } from '../types';
 import { gameDisplayLabel } from '../../shared/game-display.js';
+import sytronicLogo from '../assets/sytronic-hub-logo.png';
+
+function MicrosoftLogo({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="provider-logo provider-logo--microsoft" width={size} height={size} viewBox="0 0 23 23" aria-hidden="true">
+      <path fill="#F25022" d="M1 1h10v10H1z" />
+      <path fill="#7FBA00" d="M12 1h10v10H12z" />
+      <path fill="#00A4EF" d="M1 12h10v10H1z" />
+      <path fill="#FFB900" d="M12 12h10v10H12z" />
+    </svg>
+  );
+}
+
+function SytronicLogo({ size = 16 }: { size?: number }) {
+  return (
+    <img
+      className="provider-logo provider-logo--sytronic"
+      src={sytronicLogo}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+    />
+  );
+}
 
 function durationParts(seconds: number) {
   const value = Math.max(0, Math.round(Number(seconds) || 0));
@@ -427,11 +451,11 @@ export function AccountPage() {
             {!prompt ? (
               <div className="cloud-sign-in-actions">
                 <button type="button" id="cloud-sign-in" className="btn btn-primary" disabled={signingIn || Boolean(hubFlow) || Boolean(hubBusy)} onClick={() => void startSignIn()}>
-                  {signingIn ? <Spinner size={14} /> : <LogIn size={15} />}
+                  {signingIn ? <Spinner size={14} /> : <MicrosoftLogo size={15} />}
                   <span>{signingIn ? t('cloud.signingIn') : t('cloud.signIn')}</span>
                 </button>
                 <button type="button" id="cloud-hub-sign-in" className="btn btn-secondary" disabled={Boolean(hubFlow) || Boolean(hubBusy) || signingIn} onClick={() => void startHubFlow('login')}>
-                  {hubBusy === 'login' ? <Spinner size={14} /> : <Link2 size={15} />}
+                  {hubBusy === 'login' ? <Spinner size={14} /> : <SytronicLogo size={16} />}
                   <span>{hubBusy === 'login' ? t('cloud.hubSigningIn') : t('cloud.hubSignIn')}</span>
                 </button>
               </div>
@@ -482,7 +506,7 @@ export function AccountPage() {
                   <span className="cloud-account-caption">{t('cloud.accountCaption')}</span>
                   {signInMethod ? (
                     <span className={`cloud-login-method cloud-login-method--${signInMethod}`}>
-                      {signInMethod === 'hub' ? <Link2 size={11} /> : <LogIn size={11} />}
+                      {signInMethod === 'hub' ? <SytronicLogo size={12} /> : <MicrosoftLogo size={12} />}
                       <span>{t(signInMethod === 'hub' ? 'cloud.loginMethodHub' : 'cloud.loginMethodMicrosoft')}</span>
                     </span>
                   ) : null}
@@ -513,7 +537,7 @@ export function AccountPage() {
             <div className="cloud-binding-list">
               <div className="cloud-binding-row">
                 <div className="cloud-binding-provider">
-                  <span className="cloud-provider-mark">MS</span>
+                  <span className="cloud-provider-mark"><MicrosoftLogo size={15} /></span>
                   <div>
                     <strong>Microsoft</strong>
                     {microsoftLinked && cloud.user?.email ? <span>{cloud.user.email}</span> : null}
@@ -526,9 +550,9 @@ export function AccountPage() {
               </div>
               <div className="cloud-binding-row">
                 <div className="cloud-binding-provider">
-                  <span className="cloud-provider-mark cloud-provider-mark--hub"><Link2 size={14} /></span>
+                  <span className="cloud-provider-mark cloud-provider-mark--hub"><SytronicLogo size={20} /></span>
                   <div>
-                    <strong>Sytronic Hub</strong>
+                    <strong>Sytronic Account</strong>
                     {hub.linked && hub.hub ? <span>@{hub.hub.username} · UID {hub.hub.uid}</span> : null}
                   </div>
                 </div>
@@ -541,7 +565,7 @@ export function AccountPage() {
           </section>
           <section className="panel cloud-hub-panel">
             <div className="cloud-hub-heading">
-              <span className="cloud-card-icon"><Link2 size={18} /></span>
+              <span className="cloud-card-icon"><SytronicLogo size={18} /></span>
               <div>
                 <h2>{t('cloud.hubTitle')}</h2>
                 <p>{t('cloud.hubBody')}</p>
@@ -589,7 +613,7 @@ export function AccountPage() {
               <div className="cloud-hub-unlinked">
                 <p className="cloud-muted">{t('cloud.hubBody')}</p>
                 <button type="button" id="cloud-hub-link" className="btn btn-primary btn-compact" disabled={Boolean(hubFlow) || Boolean(hubBusy)} onClick={() => void startHubFlow('link')}>
-                  {hubBusy === 'link' ? <Spinner size={14} /> : <Link2 size={14} />}
+                  {hubBusy === 'link' ? <Spinner size={14} /> : <SytronicLogo size={15} />}
                   <span>{hubBusy === 'link' ? t('cloud.hubConnecting') : t('cloud.hubConnect')}</span>
                 </button>
               </div>
