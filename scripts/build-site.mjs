@@ -477,19 +477,13 @@ function accountDictionary(code) {
 
 function accountBody(locale) {
   const dictionary = accountDictionary(locale.code);
-  const app = appMessages[locale.code] || appMessages.en;
   const extra = accountStrings[locale.code] || accountStrings.en;
   const embedded = JSON.stringify(dictionary).replaceAll('<', '\\u003c');
   return `      <div class="account-page">
-        <header class="account-page-head">
-          <p class="xw-kicker">${escapeHtml(extra['web.eyebrow'])}</p>
-          <h1>${escapeHtml(app['cloud.title'] || 'Account management')}</h1>
-          <p>${escapeHtml(app['cloud.subtitle'] || extra['web.metaDescription'])}</p>
-        </header>
         <div id="accountNotice" class="xw-notice" role="status" aria-live="polite" hidden></div>
         <div id="accountRoot">
           <div id="accountContent">
-            <section class="xw-card xw-loading"><span class="xw-spinner" aria-hidden="true"></span><p>${escapeHtml(extra['web.loading'])}</p></section>
+            <div class="xw-console"><div class="xw-loading"><span class="xw-spinner" aria-hidden="true"></span><p>${escapeHtml(extra['web.loading'])}</p></div></div>
           </div>
         </div>
         <script id="account-i18n" type="application/json">${embedded}</script>

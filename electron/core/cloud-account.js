@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeJsonAtomic } from './util.js';
 import { MICROSOFT_CLIENT_ID } from './minecraft-auth.js';
+import { accountDisplayName } from '../../shared/account-name.js';
 
 const SESSION_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const CLOUD_SCOPE = 'openid profile email User.Read';
@@ -128,11 +129,13 @@ export class CloudAccountManager {
   }
 
   getPublicState() {
+    const hub = this.state?.hub || emptyHubSummary();
+    const user = this.state?.user || null;
     return {
       signedIn: Boolean(this.state),
-      user: this.state?.user || null,
+      user: user ? { ...user, displayName: accountDisplayName(user, hub) || user.displayName || '' } : null,
       expiresAt: this.state?.expiresAt || null,
-      hub: this.state?.hub || emptyHubSummary(),
+      hub,
       signInMethod: this.state?.signInMethod || null,
       microsoftLinked: this.state?.microsoftLinked ?? null,
       avatarDataUrl: this.state?.avatarDataUrl || null,

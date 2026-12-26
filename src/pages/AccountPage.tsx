@@ -20,6 +20,7 @@ import { Spinner, Switch } from '../components/ui';
 import { formatBytes, formatDate } from '../lib/format';
 import type { CloudBackupSummary, CloudLoginPrompt, CloudOverview } from '../types';
 import { gameDisplayLabel } from '../../shared/game-display.js';
+import { accountDisplayName } from '../../shared/account-name.js';
 import sytronicLogo from '../assets/sytronic-hub-logo.png';
 
 function MicrosoftLogo({ size = 16 }: { size?: number }) {
@@ -175,7 +176,7 @@ export function AccountPage() {
         setHubFlow(null);
         await app.refresh();
         const title = t(hubFlow.mode === 'login' ? 'cloud.hubLoginSuccess' : 'cloud.hubLinkSuccess');
-        app.toast(title, result.user?.displayName || result.hub?.hub?.nickname || undefined, 'success');
+        app.toast(title, accountDisplayName(result.user, result.hub) || undefined, 'success');
       } catch (caught) {
         if (cancelled) return;
         setHubFlow(null);

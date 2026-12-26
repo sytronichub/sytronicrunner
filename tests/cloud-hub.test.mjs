@@ -37,7 +37,7 @@ class Statement {
 
 function makeD1() {
   const db = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial.sql', '0002_hub_sso.sql', '0003_session_auth_method.sql']) {
+  for (const name of ['0001_initial.sql', '0002_hub_sso.sql', '0003_session_auth_method.sql', '0004_play_session_device.sql']) {
     db.exec(fs.readFileSync(path.join(root, 'cloud', 'migrations', name), 'utf8'));
   }
   return {
@@ -526,4 +526,44 @@ test('Runner web console can sign in through Microsoft with CORS enabled', async
     ),
     /Sign in to Sytronic Cloud first/,
   );
+});
+
+test('play-session sync records the computer name and groups records by device', async () => {
+  const { db, DB } = makeD1();
+  const now = new Date().toISOString();
+  const info = db.prepare(
+    'INSERT INTO users (subject, display_name, email, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)',
+  ).run('ms:device-user', 'Device Tester', 'device@example.com', now);
+  const token = 'device-user-session';
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)')
+    .run(await cloudInternals.digestHex(token), Number(info.lastInsertRowid), now, '2099-01-01T00:00:00.000Z');
+  const env = { DB, SESSION_DAYS: '30' };
+  const session = (id, deviceName, startedAt, endedAt) => ({
+    id, profileId: 'starrail-cn',
+    gameName: '崩铁CN (Honkai: Star Rail (CN))',
+    deviceName, startedAt, endedAt,
+  });
+  const uploaded = await callWorker(env, '/api/play-sessions', {
+    method: 'POST', token,
+    body: {
+      sessions: [
+        session('device-1', 'DESKTOP-ALICE', '2026-12-25T10:00:00.000Z', '2026-12-25T10:01:00.000Z'),
+        session('device-2', 'DESKTOP-ALICE', '2026-12-25T10:02:00.000Z', '2026-12-25T10:03:30.000Z'),
+        session('device-3', 'LAPTOP-B', '2026-12-25T10:04:00.000Z', '2026-12-25T10:05:00.000Z'),
+      ],
+    },
+  });
+  assert.equal(uploaded.status, 200);
+  assert.equal((await uploaded.json()).accepted, 3);
+  const me = await (await callWorker(env, '/api/me', { token })).json();
+  assert.equal(me.playtime.totalSeconds, 210);
+  assert.equal(me.playtime.games.length, 2);
+  const desktop = me.playtime.games.find((game) => game.deviceName === 'DESKTOP-ALICE');
+  const laptop = me.playtime.games.find((game) => game.deviceName === 'LAPTOP-B');
+  assert.equal(desktop.gameName, '崩铁CN (Honkai: Star Rail (CN))');
+  assert.equal(desktop.sessions, 2);
+  assert.equal(desktop.totalSeconds, 150);
+  assert.equal(desktop.lastPlayedAt, '2026-12-25T10:03:30.000Z');
+  assert.equal(laptop.sessions, 1);
+  assert.equal(laptop.totalSeconds, 60);
 });

@@ -6,7 +6,7 @@ Cloudflare Workers Free + D1 Free backend for the optional Sytronic account.
 
 - Microsoft `sub` / `tid`, display name and optional email from the Microsoft ID token;
 - SHA-256 hashes of opaque app session tokens (never the raw token);
-- completed play sessions: profile id, game name, start/end and duration;
+- completed play sessions: profile id, game name, computer device name, start/end and duration;
 - per-session sign-in method (`microsoft` or `hub`) and the account's linked
   Microsoft / Sytronic Hub binding state for the Account page;
 - **text configuration backups**: profiles, settings and the active profile id.
@@ -93,6 +93,10 @@ Backups are limited to 2 MB of JSON and 200 profiles. Only the authenticated
 user can read or delete their own data. The profile bridge additionally requires
 `Authorization: Bearer <SYTRONIC_HUB_PROFILE_SECRET>`. Current-game status expires
 after three minutes without a heartbeat.
+
+`GET /api/me` groups playtime by game and device (`deviceName`), so records from
+different computers stay distinguishable. Older rows synced before migration
+0004 keep an empty device name.
 
 The browser account console at `https://runner.sytronichub.com/account/` uses
 the same authenticated API. CORS is allowed only for origins listed in the

@@ -8,6 +8,7 @@ import { CloudAccountManager } from '../electron/core/cloud-account.js';
 import { WorkspaceStore } from '../electron/core/store.js';
 import { RunnerService } from '../electron/core/services.js';
 import { cloudInternals } from '../cloud/src/index.js';
+import { accountDisplayName } from '../shared/account-name.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resourcesDir = path.join(root, 'resources');
@@ -29,7 +30,7 @@ function makeService(t) {
 
 test('playtime tracker records completed sessions locally, persists totals and uploads pending once', (t) => {
   const dataDir = makeTempDir(t);
-  const tracker = new PlaytimeTracker({ dataDir });
+  const tracker = new PlaytimeTracker({ dataDir, deviceName: 'STUDIO-PC' });
   tracker.start({ id: 'game-a', name: 'Game A' });
   assert.equal(tracker.getPublicState().active.length, 1);
   const startedAt = Date.parse(tracker.getPublicState().active[0].startedAt);
@@ -40,6 +41,7 @@ test('playtime tracker records completed sessions locally, persists totals and u
 
   const pending = tracker.takePending();
   assert.equal(pending[0].durationSeconds, 90);
+  assert.equal(pending[0].deviceName, 'STUDIO-PC');
   tracker.markSynced(pending.map((session) => session.id));
   assert.equal(tracker.getPublicState().pendingCount, 0);
 
@@ -50,15 +52,16 @@ test('playtime tracker records completed sessions locally, persists totals and u
 
 test('playtime tracker recovers an interrupted session from its last heartbeat', (t) => {
   const dataDir = makeTempDir(t);
-  const tracker = new PlaytimeTracker({ dataDir });
+  const tracker = new PlaytimeTracker({ dataDir, deviceName: 'STUDIO-PC' });
   tracker.start({ id: 'game-b', name: 'Game B' });
   const startedAt = Date.parse(tracker.getPublicState().active[0].startedAt);
   tracker.state.active['game-b'].lastSeenAt = new Date(startedAt + 60_000).toISOString();
   tracker.save();
-  const reloaded = new PlaytimeTracker({ dataDir }).load();
+  const reloaded = new PlaytimeTracker({ dataDir, deviceName: 'OTHER-PC' }).load();
   assert.equal(reloaded.getPublicState().active.length, 0);
   assert.equal(reloaded.getPublicState().totalSeconds, 60);
   assert.equal(reloaded.getPublicState().pendingCount, 1);
+  assert.equal(reloaded.takePending()[0].deviceName, 'STUDIO-PC');
 });
 
 test('cloud account manager exchanges a Microsoft device-code ID token for a Sytronic Cloud session', async (t) => {
@@ -129,11 +132,13 @@ test('cloud Worker helpers clamp play sessions and validate text backups', async
     id: 's1',
     profileId: 'p1',
     gameName: 'Game',
+    deviceName: ' DESKTOP-ALICE ',
     startedAt: '2026-12-25T10:00:00.000Z',
     endedAt: '2026-12-25T10:02:05.000Z',
     durationSeconds: 999_999,
   });
   assert.equal(session.durationSeconds, 125);
+  assert.equal(session.deviceName, 'DESKTOP-ALICE');
   assert.equal(cloudInternals.parsePlaySession({ id: 'bad' }), null);
   assert.doesNotThrow(() => cloudInternals.validateBackup({ schema: 'sytronic-runner-text-backup', version: 1, profiles: [{ id: 'p1', name: 'Game' }], settings: {}, activeProfileId: 'p1' }));
   assert.throws(() => cloudInternals.validateBackup({ schema: 'sytronic-runner-text-backup', version: 1, profiles: [{ id: 'p1', name: 'Game' }, { id: 'p1', name: 'Again' }], settings: {} }), /duplicate/);
@@ -209,6 +214,7 @@ test('cloud account manager links a Sytronic Hub account and updates sharing/pre
   const result = await manager.pollHubAuth('poll-secret');
   assert.equal(result.status, 'success');
   assert.equal(manager.getPublicState().hub.hub.username, 'alice');
+  assert.equal(manager.getPublicState().user.displayName, 'Alice');
   assert.equal(changes, 1);
   await manager.setHubSharing(true, true);
   assert.deepEqual(manager.getPublicState().hub.sharing, { playtime: true, status: true });
@@ -216,6 +222,7 @@ test('cloud account manager links a Sytronic Hub account and updates sharing/pre
   assert.equal(presenceBody.playing.gameName, 'Starlit Echo');
   await manager.unlinkHub();
   assert.equal(manager.getPublicState().hub.linked, false);
+  assert.equal(manager.getPublicState().user.displayName, 'Cloud Tester');
 });
 
 test('Sytronic Hub login flow stores the returned cloud session and does not require an existing token', async (t) => {
@@ -327,4 +334,21 @@ test('cloud account manager links and unlinks Microsoft on the signed-in account
   assert.equal(manager.getPublicState().microsoftLinked, false);
   assert.equal(manager.getPublicState().avatarDataUrl, null);
   assert.equal(manager.getPublicState().hub.hub.uid, 77);
+});
+
+test('account display name prefers Hub nickname, then Hub username, then Microsoft name', () => {
+  const microsoft = { displayName: 'Microsoft Ada', email: 'ada@example.com' };
+  assert.equal(
+    accountDisplayName(microsoft, { linked: true, hub: { uid: 1, nickname: 'Ada on Hub', username: 'ada_hub' } }),
+    'Ada on Hub',
+  );
+  assert.equal(
+    accountDisplayName(microsoft, { linked: true, hub: { uid: 1, nickname: '   ', username: 'ada_hub' } }),
+    'ada_hub',
+  );
+  assert.equal(
+    accountDisplayName(microsoft, { linked: false, hub: { uid: 1, nickname: 'Not linked', username: 'ignored' } }),
+    'Microsoft Ada',
+  );
+  assert.equal(accountDisplayName(microsoft, null), 'Microsoft Ada');
 });

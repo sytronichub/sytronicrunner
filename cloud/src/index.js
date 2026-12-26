@@ -761,17 +761,18 @@ function backupMeta(row) {
 async function summary(env, user) {
   await reconcileLinkedHubIdentity(env, user);
   const gamesQuery = await env.DB.prepare(
-    `SELECT profile_id AS profileId, game_name AS gameName,
+    `SELECT profile_id AS profileId, game_name AS gameName, device_name AS deviceName,
             SUM(duration_seconds) AS totalSeconds, COUNT(*) AS sessions,
             MAX(ended_at) AS lastPlayedAt
        FROM play_sessions WHERE user_id = ?1
-      GROUP BY profile_id, game_name ORDER BY totalSeconds DESC`,
+      GROUP BY profile_id, game_name, device_name ORDER BY totalSeconds DESC, lastPlayedAt DESC`,
   )
     .bind(user.id)
     .all();
   const games = (gamesQuery.results || []).map((row) => ({
     profileId: row.profileId,
     gameName: row.gameName,
+    deviceName: String(row.deviceName || ''),
     totalSeconds: Number(row.totalSeconds) || 0,
     sessions: Number(row.sessions) || 0,
     lastPlayedAt: row.lastPlayedAt || null,
@@ -800,6 +801,7 @@ function parsePlaySession(raw) {
   const id = normalizeText(raw.id, 100);
   const profileId = normalizeText(raw.profileId, 100);
   const gameName = normalizeText(raw.gameName, 80);
+  const deviceName = normalizeText(raw.deviceName ?? raw.device_name, 80);
   const started = Date.parse(raw.startedAt);
   const ended = Date.parse(raw.endedAt);
   if (!id || !profileId || !gameName || !Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return null;
@@ -808,6 +810,7 @@ function parsePlaySession(raw) {
     id,
     profileId,
     gameName,
+    deviceName,
     startedAt: new Date(started).toISOString(),
     endedAt: new Date(ended).toISOString(),
     durationSeconds,
@@ -1084,14 +1087,15 @@ async function handle(request, env) {
     const statements = sessions.map((session) =>
       env.DB.prepare(
         `INSERT INTO play_sessions
-          (user_id, client_session_id, profile_id, game_name, started_at, ended_at, duration_seconds, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+          (user_id, client_session_id, profile_id, game_name, device_name, started_at, ended_at, duration_seconds, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(user_id, client_session_id) DO NOTHING`,
       ).bind(
         user.id,
         session.id,
         session.profileId,
         session.gameName,
+        session.deviceName,
         session.startedAt,
         session.endedAt,
         session.durationSeconds,

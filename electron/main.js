@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { hostname } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -1384,7 +1385,7 @@ async function start() {
   syncMinecraftAuthState();
   cloudAuth = new CloudAccountManager({ dataDir, safeStorage }).load();
   cloudAuth.onChange = () => publishCloudState();
-  playtimeTracker = new PlaytimeTracker({ dataDir }).load();
+  playtimeTracker = new PlaytimeTracker({ dataDir, deviceName: hostname() }).load();
   service.cloudState = cloudAuth.getPublicState();
   service.playtime = playtimeTracker;
   helperPath = await prepareIconHelper();

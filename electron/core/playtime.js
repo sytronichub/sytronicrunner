@@ -16,9 +16,10 @@ function clampDuration(seconds) {
  * are recorded on this PC and queued for the optional cloud sync.
  */
 export class PlaytimeTracker {
-  constructor({ dataDir }) {
+  constructor({ dataDir, deviceName = '' }) {
     this.file = path.join(dataDir, 'playtime.json');
     this.state = emptyState();
+    this.deviceName = String(deviceName || '').trim().slice(0, 80);
   }
 
   load() {
@@ -42,6 +43,7 @@ export class PlaytimeTracker {
           id: String(item.id),
           profileId: String(item.profileId),
           gameName: String(item.gameName || 'Game').slice(0, 80),
+          deviceName: String(item.deviceName || '').trim().slice(0, 80),
           startedAt: String(item.startedAt || new Date().toISOString()),
           endedAt: String(item.endedAt || new Date().toISOString()),
           durationSeconds: clampDuration(item.durationSeconds),
@@ -58,7 +60,7 @@ export class PlaytimeTracker {
         if (!Number.isFinite(started)) continue;
         const ended = Number.isFinite(seen) && seen >= started ? seen : started;
         const durationSeconds = clampDuration((ended - started) / 1000);
-        this.complete(profileId, active.sessionId, active.gameName || 'Game', new Date(started).toISOString(), new Date(ended).toISOString(), durationSeconds, false);
+        this.complete(profileId, active.sessionId, active.gameName || 'Game', new Date(started).toISOString(), new Date(ended).toISOString(), durationSeconds, false, active.deviceName || '');
       }
       this.state.active = {};
       this.save();
@@ -70,12 +72,16 @@ export class PlaytimeTracker {
     writeJsonAtomic(this.file, this.state);
   }
 
-  complete(profileId, sessionId, gameName, startedAt, endedAt, durationSeconds, persist = true) {
+  complete(profileId, sessionId, gameName, startedAt, endedAt, durationSeconds, persist = true, deviceName = '') {
     const game = this.state.games[profileId] || { gameName, totalSeconds: 0 };
     game.gameName = String(gameName || game.gameName || 'Game').slice(0, 80);
     game.totalSeconds += durationSeconds;
     this.state.games[profileId] = game;
-    this.state.pending.push({ id: sessionId, profileId, gameName: game.gameName, startedAt, endedAt, durationSeconds });
+    this.state.pending.push({
+      id: sessionId, profileId, gameName: game.gameName,
+      deviceName: String(deviceName || this.deviceName || '').trim().slice(0, 80),
+      startedAt, endedAt, durationSeconds,
+    });
     if (persist) this.save();
   }
 
@@ -86,6 +92,7 @@ export class PlaytimeTracker {
       sessionId: makeId('play'),
       profileId: profile.id,
       gameName: String(profile.name || 'Game').slice(0, 80),
+      deviceName: this.deviceName,
       startedAt: now,
       lastSeenAt: now,
     };
@@ -107,6 +114,8 @@ export class PlaytimeTracker {
       new Date(started).toISOString(),
       new Date(ended).toISOString(),
       durationSeconds,
+      true,
+      active.deviceName || this.deviceName,
     );
     return { id: active.sessionId, profileId, durationSeconds };
   }
@@ -119,7 +128,10 @@ export class PlaytimeTracker {
   }
 
   takePending(limit = 50) {
-    return this.state.pending.slice(0, Math.max(1, limit)).map((item) => ({ ...item }));
+    return this.state.pending.slice(0, Math.max(1, limit)).map((item) => ({
+      ...item,
+      deviceName: item.deviceName || this.deviceName || '',
+    }));
   }
 
   markSynced(ids) {
