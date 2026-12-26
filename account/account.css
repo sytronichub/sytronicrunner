@@ -1,11 +1,11 @@
 /*
  * Sytronic Runner Web account console.
- * Flat dark Xbox-style profile header and tabbed settings; deliberately light
- * on decoration so it reads like a console account screen, not a landing page.
+ * Light, flat Xbox-inspired account surface: profile header, a real tab bar and
+ * one settings panel at a time. No decorative gradients or floating cards.
  */
 
 body[data-page="account"] {
-  background: #0b0d0d;
+  background: #f3f5f4;
 }
 
 .account-page {
@@ -22,11 +22,11 @@ body[data-page="account"] {
   z-index: 220;
   max-width: min(460px, calc(100vw - 32px));
   padding: 12px 16px;
-  border: 1px solid #3a4540;
+  border: 1px solid #cfd9d2;
   border-radius: 3px;
-  background: #1a2220;
-  color: #e3ebe7;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+  background: #ffffff;
+  color: #27332c;
+  box-shadow: 0 12px 34px rgba(21, 44, 29, 0.16);
   font-size: 12.5px;
   line-height: 1.55;
 }
@@ -36,75 +36,40 @@ body[data-page="account"] {
 }
 
 .xw-notice--error {
-  border-color: #8f493f;
-  color: #ffc3b8;
+  border-color: #e2b5ac;
+  background: #fff5f2;
+  color: #98372a;
 }
 
 .xw-notice--success {
-  border-color: #4b8750;
-  color: #c8f1c8;
+  border-color: #b6d8b8;
+  background: #f0f9f0;
+  color: #1a5f20;
 }
 
 .xw-console {
   overflow: hidden;
-  border: 1px solid #252d2b;
-  border-radius: 5px;
-  background: #101414;
-  color: #f0f4f2;
+  border: 1px solid #dce3de;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1d2721;
   font-family: "Segoe UI", var(--font);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 1px 2px rgba(18, 39, 25, 0.03), 0 10px 30px rgba(18, 39, 25, 0.055);
 }
 
 .xw-console--signin {
-  min-height: 500px;
-}
-
-.xw-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 50px;
-  padding: 0 24px;
-  border-bottom: 1px solid #202726;
-  background: #0b0e0e;
-}
-
-.xw-wordmark {
-  color: #f2f6f4;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.15em;
-  line-height: 1.2;
-}
-
-.xw-wordmark span {
-  color: #9bf00b;
-}
-
-.xw-topbar-caption {
-  color: #69756f;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-}
-
-.xw-topbar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 7px;
+  min-height: 490px;
 }
 
 .xw-header {
-  background: #121616;
+  background: #f8faf9;
 }
 
 .xw-profile {
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 26px 28px 22px;
+  padding: 25px 28px 21px;
 }
 
 .xw-avatar {
@@ -115,11 +80,11 @@ body[data-page="account"] {
   width: 82px;
   height: 82px;
   overflow: hidden;
-  border: 2px solid #9bf00b;
+  border: 3px solid #107c10;
   border-radius: 50%;
-  background: #203d23;
-  color: #f2f8ed;
-  font-size: 31px;
+  background: #d8ecd8;
+  color: #14551a;
+  font-size: 30px;
   font-weight: 650;
 }
 
@@ -137,7 +102,7 @@ body[data-page="account"] {
 
 .xw-profile-caption {
   margin: 0 0 2px;
-  color: #9bf00b;
+  color: #107c10;
   font-size: 10px;
   font-weight: 700;
   line-height: 1.4;
@@ -147,7 +112,7 @@ body[data-page="account"] {
 
 .xw-profile h1 {
   margin: 0;
-  color: #f6f9f7;
+  color: #16211b;
   font-size: clamp(25px, 3vw, 31px);
   font-weight: 650;
   line-height: 1.16;
@@ -157,38 +122,53 @@ body[data-page="account"] {
 
 .xw-profile-meta {
   margin: 5px 0 0;
-  color: #8d9b94;
+  color: #6b7971;
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.xw-topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.xw-profile-actions {
+  flex: none;
+  align-self: flex-start;
+  margin-left: auto;
 }
 
 .xw-tabs {
   display: flex;
   gap: 2px;
   padding: 0 22px;
-  border-top: 1px solid #1e2524;
-  background: #0f1313;
+  border-top: 1px solid #e3e9e5;
+  background: #f2f5f3;
 }
 
-.xw-tabs a {
-  padding: 12px 15px 11px;
-  border-bottom: 2px solid transparent;
-  color: #98a59e;
-  font-size: 12.5px;
-  font-weight: 600;
-  text-decoration: none;
+.xw-tabs button {
+  padding: 12px 15px 10px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #64736b;
+  font: 600 12.5px/1.4 "Segoe UI", var(--font);
+  cursor: pointer;
   white-space: nowrap;
-  transition: color 0.12s ease, border-color 0.12s ease;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
 
-.xw-tabs a:hover {
-  color: #ffffff;
+.xw-tabs button:hover {
+  color: #16251c;
+  background: #e9f0ea;
 }
 
-.xw-tabs a.is-active {
-  border-bottom-color: #9bf00b;
-  color: #ffffff;
+.xw-tabs button.is-active {
+  border-bottom-color: #107c10;
+  color: #14261a;
 }
 
 .xw-console-body {
@@ -197,7 +177,11 @@ body[data-page="account"] {
 
 .xw-section {
   padding: 24px 0 25px;
-  border-bottom: 1px solid #222928;
+  border-bottom: 1px solid #e4eae6;
+}
+
+.xw-console-body > .xw-section:last-child {
+  border-bottom: 0;
 }
 
 .xw-section-head {
@@ -207,7 +191,7 @@ body[data-page="account"] {
 
 .xw-section-head h2 {
   margin: 0;
-  color: #f0f5f2;
+  color: #18261e;
   font-size: 19px;
   font-weight: 650;
   line-height: 1.3;
@@ -216,15 +200,9 @@ body[data-page="account"] {
 
 .xw-section-head p {
   margin: 5px 0 0;
-  color: #8c9a93;
+  color: #68776e;
   font-size: 12px;
   line-height: 1.65;
-}
-
-.xw-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 0 34px;
 }
 
 .xw-btn {
@@ -237,7 +215,7 @@ body[data-page="account"] {
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
-  color: #f3f6f4;
+  color: #213128;
   font: 600 12px/1.2 "Segoe UI", var(--font);
   text-decoration: none;
   cursor: pointer;
@@ -256,51 +234,52 @@ body[data-page="account"] {
 }
 
 .xw-btn--green:hover:not(:disabled) {
-  border-color: #168f16;
-  background: #168f16;
+  border-color: #0a640a;
+  background: #0a640a;
 }
 
 .xw-btn--secondary {
-  border-color: #36403d;
-  background: #232a29;
-  color: #edf3ef;
+  border-color: #cbd6cf;
+  background: #f5f8f6;
+  color: #22352a;
 }
 
 .xw-btn--secondary:hover:not(:disabled) {
-  border-color: #51605b;
-  background: #2c3634;
+  border-color: #a8bcae;
+  background: #eaf1eb;
 }
 
 .xw-btn--ghost {
-  border-color: #3a4541;
-  color: #d6dfda;
+  border-color: #cad5ce;
+  color: #344a3d;
 }
 
 .xw-btn--ghost:hover:not(:disabled) {
-  background: #202826;
+  background: #edf4ef;
 }
 
 .xw-btn--danger {
-  border-color: #69423d;
-  color: #ffb0a3;
+  border-color: #dfb4ab;
+  color: #a03a2b;
 }
 
 .xw-btn--danger:hover:not(:disabled) {
-  border-color: #a5584d;
-  background: #2a1d1b;
+  border-color: #cb9187;
+  background: #fff3f0;
 }
 
 .xw-btn--top {
   min-height: 30px;
   padding: 0 11px;
-  border-color: #303937;
-  color: #d2dbd6;
+  border-color: #cad5ce;
+  background: #ffffff;
+  color: #3b4c42;
   font-size: 11px;
 }
 
 .xw-btn--top:hover:not(:disabled) {
-  border-color: #586963;
-  background: #1c2422;
+  border-color: #9eb5a4;
+  background: #eef4ef;
 }
 
 .xw-btn--small {
@@ -327,7 +306,7 @@ body[data-page="account"] {
 }
 
 .xw-binding-list {
-  border-top: 1px solid #222928;
+  border-top: 1px solid #e4eae6;
 }
 
 .xw-binding-row {
@@ -336,7 +315,7 @@ body[data-page="account"] {
   justify-content: space-between;
   gap: 16px;
   padding: 13px 0;
-  border-bottom: 1px solid #222928;
+  border-bottom: 1px solid #e4eae6;
 }
 
 .xw-provider {
@@ -352,9 +331,9 @@ body[data-page="account"] {
   place-items: center;
   width: 36px;
   height: 36px;
-  border: 1px solid #303a37;
+  border: 1px solid #dde6e0;
   border-radius: 3px;
-  background: #1b2221;
+  background: #f6f9f7;
 }
 
 .xw-provider > div {
@@ -364,7 +343,7 @@ body[data-page="account"] {
 }
 
 .xw-provider strong {
-  color: #eef4f0;
+  color: #1e2d24;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.4;
@@ -372,7 +351,7 @@ body[data-page="account"] {
 
 .xw-provider > div > span {
   margin-top: 2px;
-  color: #83918a;
+  color: #69786f;
   font-family: var(--mono);
   font-size: 9.5px;
   line-height: 1.5;
@@ -380,7 +359,7 @@ body[data-page="account"] {
 }
 
 .xw-sharing {
-  border-top: 1px solid #222928;
+  border-top: 1px solid #e4eae6;
 }
 
 .xw-share-row {
@@ -389,7 +368,7 @@ body[data-page="account"] {
   justify-content: space-between;
   gap: 20px;
   padding: 14px 0;
-  border-bottom: 1px solid #222928;
+  border-bottom: 1px solid #e4eae6;
 }
 
 .xw-share-row > div {
@@ -398,7 +377,7 @@ body[data-page="account"] {
 
 .xw-share-row strong {
   display: block;
-  color: #eef4f0;
+  color: #1d2d23;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.45;
@@ -407,7 +386,7 @@ body[data-page="account"] {
 .xw-share-row span:not(.xw-switch-thumb) {
   display: block;
   margin-top: 2px;
-  color: #87958e;
+  color: #67776d;
   font-size: 10.5px;
   line-height: 1.55;
 }
@@ -418,9 +397,9 @@ body[data-page="account"] {
   width: 42px;
   height: 22px;
   padding: 2px;
-  border: 1px solid #46534e;
+  border: 1px solid #b7c5bc;
   border-radius: 999px;
-  background: #303a36;
+  background: #c7d1cb;
   cursor: pointer;
   transition: background 0.13s ease, border-color 0.13s ease;
 }
@@ -430,7 +409,8 @@ body[data-page="account"] {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #f4f7f5;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(22, 45, 30, 0.2);
   transition: transform 0.13s ease;
 }
 
@@ -456,7 +436,7 @@ body[data-page="account"] {
 
 .xw-stat span {
   display: block;
-  color: #8b9892;
+  color: #66766d;
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
@@ -467,7 +447,7 @@ body[data-page="account"] {
 .xw-stat strong {
   display: block;
   margin-top: 2px;
-  color: #f6f9f7;
+  color: #18261e;
   font-size: clamp(27px, 3.6vw, 36px);
   font-weight: 600;
   line-height: 1.14;
@@ -479,7 +459,7 @@ body[data-page="account"] {
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid #222928;
+  border-top: 1px solid #e4eae6;
 }
 
 .xw-game,
@@ -489,7 +469,7 @@ body[data-page="account"] {
   justify-content: space-between;
   gap: 18px;
   padding: 13px 0;
-  border-bottom: 1px solid #222928;
+  border-bottom: 1px solid #e4eae6;
 }
 
 .xw-game-name,
@@ -501,7 +481,7 @@ body[data-page="account"] {
 
 .xw-game-name strong,
 .xw-backup strong {
-  color: #edf3ef;
+  color: #1c2c22;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.5;
@@ -511,7 +491,7 @@ body[data-page="account"] {
 .xw-game-name span,
 .xw-backup span {
   margin-top: 3px;
-  color: #87958e;
+  color: #67776d;
   font-size: 10.5px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -519,7 +499,7 @@ body[data-page="account"] {
 
 .xw-game-duration {
   flex: none;
-  color: #cad4cf;
+  color: #31503e;
   font-family: var(--mono);
   font-size: 10.5px;
   font-weight: 500;
@@ -537,7 +517,7 @@ body[data-page="account"] {
 
 .xw-note {
   margin: 12px 0 0;
-  color: #77857e;
+  color: #748278;
   font-size: 10.5px;
   line-height: 1.65;
 }
@@ -545,8 +525,8 @@ body[data-page="account"] {
 .xw-empty {
   margin: 0;
   padding: 13px 0;
-  border-top: 1px solid #222928;
-  color: #83918a;
+  border-top: 1px solid #e4eae6;
+  color: #67776d;
   font-size: 11.5px;
   line-height: 1.65;
 }
@@ -556,17 +536,17 @@ body[data-page="account"] {
 }
 
 .xw-danger-section .xw-section-head h2 {
-  color: #ffb3a6;
+  color: #9f392b;
 }
 
 .xw-danger-section .xw-section-head p {
-  color: #9e8883;
+  color: #7c6760;
 }
 
 .xw-signin {
   max-width: 610px;
   margin: 0 auto;
-  padding: 38px 26px 34px;
+  padding: 40px 26px 36px;
   text-align: center;
 }
 
@@ -576,9 +556,9 @@ body[data-page="account"] {
   width: 56px;
   height: 56px;
   margin: 0 auto 17px;
-  border: 1px solid #34403b;
+  border: 1px solid #cfe3d1;
   border-radius: 4px;
-  background: #1b2321;
+  background: #eef7ee;
 }
 
 .xw-signin-mark .xw-provider-logo {
@@ -588,7 +568,7 @@ body[data-page="account"] {
 
 .xw-signin h1 {
   margin: 0;
-  color: #f4f8f5;
+  color: #17261d;
   font-size: 25px;
   font-weight: 600;
   line-height: 1.25;
@@ -598,7 +578,7 @@ body[data-page="account"] {
 .xw-lead {
   max-width: 570px;
   margin: 11px auto 22px;
-  color: #8d9a93;
+  color: #65756b;
   font-size: 12.5px;
   line-height: 1.7;
 }
@@ -614,7 +594,7 @@ body[data-page="account"] {
 .xw-footnote {
   max-width: 520px;
   margin: 18px auto 0;
-  color: #74817b;
+  color: #79887e;
   font-size: 10.5px;
   line-height: 1.65;
 }
@@ -622,10 +602,10 @@ body[data-page="account"] {
 .xw-flow {
   margin-top: 15px;
   padding: 15px 16px;
-  border: 1px solid #2b4930;
-  border-left: 3px solid #9bf00b;
+  border: 1px solid #bddcbe;
+  border-left: 3px solid #107c10;
   border-radius: 2px;
-  background: #141d16;
+  background: #f2faf2;
   text-align: left;
 }
 
@@ -645,7 +625,7 @@ body[data-page="account"] {
 
 .xw-flow-eyebrow {
   margin: 0 0 4px;
-  color: #d9f0d5;
+  color: #18591e;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.45;
@@ -653,7 +633,7 @@ body[data-page="account"] {
 
 .xw-flow > p:not(.xw-flow-eyebrow) {
   margin: 0;
-  color: #95a59c;
+  color: #596e60;
   font-size: 11.5px;
   line-height: 1.65;
 }
@@ -668,10 +648,10 @@ body[data-page="account"] {
 
 .xw-code {
   padding: 7px 11px;
-  border: 1px solid #3c4c42;
+  border: 1px solid #c2d8c5;
   border-radius: 2px;
-  background: #0b0f0d;
-  color: #ffffff;
+  background: #ffffff;
+  color: #17371d;
   font-family: var(--mono);
   font-size: 22px;
   font-weight: 500;
@@ -690,9 +670,9 @@ body[data-page="account"] {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  min-height: 300px;
+  min-height: 290px;
   padding: 30px 20px;
-  color: #8d9b94;
+  color: #66776c;
   font-size: 12px;
   text-align: center;
 }
@@ -705,8 +685,8 @@ body[data-page="account"] {
   display: inline-block;
   width: 20px;
   height: 20px;
-  border: 2px solid #3a4740;
-  border-top-color: #9bf00b;
+  border: 2px solid #cfdcd2;
+  border-top-color: #107c10;
   border-radius: 50%;
   animation: xw-spin 0.8s linear infinite;
 }
@@ -718,11 +698,6 @@ body[data-page="account"] {
 }
 
 @media (max-width: 900px) {
-  .xw-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
   .xw-console-body {
     padding-right: 20px;
     padding-left: 20px;
@@ -739,12 +714,8 @@ body[data-page="account"] {
     padding: 18px 14px 56px;
   }
 
-  .xw-topbar {
-    flex-wrap: wrap;
-    padding: 8px 14px;
-  }
-
   .xw-profile {
+    flex-wrap: wrap;
     align-items: flex-start;
     padding: 20px 16px 17px;
   }
@@ -759,12 +730,18 @@ body[data-page="account"] {
     font-size: 23px;
   }
 
+  .xw-profile-actions {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
   .xw-tabs {
     overflow-x: auto;
     padding: 0 8px;
   }
 
-  .xw-tabs a {
+  .xw-tabs button {
     padding-right: 12px;
     padding-left: 12px;
     font-size: 12px;

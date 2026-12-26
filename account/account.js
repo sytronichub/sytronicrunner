@@ -16,6 +16,7 @@
     loadError: '',
     flow: null,
     busy: '',
+    tab: 'overview',
   };
 
   const MICROSOFT_LOGO = '<svg class="xw-provider-logo" width="20" height="20" viewBox="0 0 23 23" aria-hidden="true"><path fill="#F25022" d="M1 1h10v10H1z"/><path fill="#7FBA00" d="M12 1h10v10H12z"/><path fill="#00A4EF" d="M1 12h10v10H1z"/><path fill="#FFB900" d="M12 12h10v10H12z"/></svg>';
@@ -204,10 +205,6 @@
   function renderSignedOut() {
     const flow = state.flow;
     return `<div class="xw-console xw-console--signin">
-      <header class="xw-topbar">
-        <span class="xw-wordmark">SYTRONIC <span>RUNNER</span></span>
-        <span class="xw-topbar-caption">ACCOUNT</span>
-      </header>
       <div class="xw-signin">
         <div class="xw-signin-mark">${SYTRONIC_LOGO}</div>
         <h1>${escapeHtml(t('cloud.signInTitle'))}</h1>
@@ -282,15 +279,55 @@
       ? `@${escapeHtml(hub.hub.username || '')} · UID ${escapeHtml(hub.hub.uid)}`
       : escapeHtml(t('cloud.bindingNotConnected'));
 
+    const tabs = [
+      ['overview', 'web.navOverview'],
+      ['sharing', 'web.navSharing'],
+      ['playtime', 'web.navPlaytime'],
+      ['backups', 'web.navBackups'],
+    ];
+    const tabsHtml = tabs.map(([key, label]) => `<button type="button" role="tab" aria-selected="${state.tab === key}" class="${state.tab === key ? 'is-active' : ''}" data-action="tab" data-tab="${key}">${escapeHtml(t(label))}</button>`).join('');
+    const overviewPanel = `<section class="xw-section" id="account">
+      <div class="xw-section-head"><h2>${escapeHtml(t('cloud.bindingTitle'))}</h2><p>${escapeHtml(t('cloud.bindingHint'))}</p></div>
+      <div class="xw-binding-list">
+        <div class="xw-binding-row">
+          <div class="xw-provider"><span class="xw-provider-mark">${MICROSOFT_LOGO}</span><div><strong>Microsoft</strong><span>${escapeHtml(microsoftStatus)}</span></div></div>
+          ${overview.microsoftLinked
+            ? button(t('cloud.unbind'), 'ms-unbind', 'xw-btn xw-btn--danger', disabled)
+            : button(t('cloud.bind'), 'ms-bind', 'xw-btn xw-btn--green', disabled)}
+        </div>
+        <div class="xw-binding-row">
+          <div class="xw-provider"><span class="xw-provider-mark">${SYTRONIC_LOGO}</span><div><strong>${escapeHtml(t('cloud.hubTitle'))}</strong><span>${hubStatus}</span></div></div>
+          ${hub.linked
+            ? button(t('cloud.unbind'), 'hub-unbind', 'xw-btn xw-btn--danger', disabled)
+            : button(t('cloud.bind'), 'hub-bind', 'xw-btn xw-btn--green', disabled)}
+        </div>
+      </div>
+    </section>
+    <section class="xw-section xw-danger-section" id="danger">
+      <div class="xw-section-head"><h2>${escapeHtml(t('cloud.accountTitle'))}</h2><p>${escapeHtml(t('cloud.deleteAccountBody'))}</p></div>
+      ${button(t('cloud.deleteAccount'), 'delete-account', 'xw-btn xw-btn--danger', disabled)}
+    </section>`;
+    const sharingPanel = `<section class="xw-section" id="sharing">
+      <div class="xw-section-head"><h2>${escapeHtml(t('web.navSharing'))}</h2><p>${escapeHtml(t('cloud.hubBody'))}</p></div>
+      ${sharingHtml}
+    </section>`;
+    const playtimePanel = `<section class="xw-section" id="playtime">
+      <div class="xw-section-head"><h2>${escapeHtml(t('cloud.playtimeTitle'))}</h2><p>${escapeHtml(t('web.cloudPlaytimeNote'))}</p></div>
+      <div class="xw-stat"><span>${escapeHtml(t('cloud.cloudTotal'))}</span><strong>${escapeHtml(duration(playtime.totalSeconds))}</strong></div>
+      ${games ? `<ul class="xw-game-list">${games}</ul>` : `<p class="xw-empty">${escapeHtml(t('cloud.noPlaytime'))}</p>`}
+      <p class="xw-note">${escapeHtml(t('web.localPlaytimeNote'))}</p>
+    </section>`;
+    const backupsPanel = `<section class="xw-section" id="backups">
+      <div class="xw-section-head"><h2>${escapeHtml(t('cloud.backupTitle'))}</h2><p>${escapeHtml(t('web.backupWebNote'))}</p></div>
+      ${backupsHtml}
+    </section>`;
+    const activePanel =
+      state.tab === 'sharing' ? sharingPanel
+        : state.tab === 'playtime' ? playtimePanel
+          : state.tab === 'backups' ? backupsPanel
+            : overviewPanel;
     return `<div class="xw-console" id="overview">
       <header class="xw-header">
-        <div class="xw-topbar">
-          <span class="xw-wordmark">SYTRONIC <span>RUNNER</span></span>
-          <div class="xw-topbar-actions">
-            ${button(state.busy === 'refresh' ? t('cloud.refreshing') : t('cloud.refresh'), 'refresh', 'xw-btn xw-btn--top', `data-refresh="1" ${locked ? 'disabled' : ''}`)}
-            ${button(t('cloud.signOut'), 'signout', 'xw-btn xw-btn--top', `data-signout="1" ${locked ? 'disabled' : ''}`)}
-          </div>
-        </div>
         <div class="xw-profile">
           ${avatar}
           <div class="xw-profile-copy">
@@ -298,53 +335,18 @@
             <h1>${escapeHtml(displayName)}</h1>
             <p class="xw-profile-meta">${escapeHtml(user.email || t('cloud.accountHint'))}<span aria-hidden="true"> • </span>${escapeHtml(signedInLabel)}</p>
           </div>
+          <div class="xw-topbar-actions xw-profile-actions">
+            ${button(state.busy === 'refresh' ? t('cloud.refreshing') : t('cloud.refresh'), 'refresh', 'xw-btn xw-btn--top', `data-refresh="1" ${locked ? 'disabled' : ''}`)}
+            ${button(t('cloud.signOut'), 'signout', 'xw-btn xw-btn--top', `data-signout="1" ${locked ? 'disabled' : ''}`)}
+          </div>
         </div>
-        <nav class="xw-tabs" aria-label="${escapeHtml(t('cloud.title'))}">
-          <a href="#overview" class="is-active">${escapeHtml(t('web.navOverview'))}</a>
-          <a href="#sharing">${escapeHtml(t('web.navSharing'))}</a>
-          <a href="#playtime">${escapeHtml(t('web.navPlaytime'))}</a>
-          <a href="#backups">${escapeHtml(t('web.navBackups'))}</a>
+        <nav class="xw-tabs" role="tablist" aria-label="${escapeHtml(t('cloud.title'))}">
+          ${tabsHtml}
         </nav>
       </header>
-      <div class="xw-console-body">
+      <div class="xw-console-body" role="tabpanel">
         ${state.flow ? `<div class="xw-flow-block">${flowBox(state.flow)}</div>` : ''}
-        <section class="xw-section" id="account">
-          <div class="xw-section-head"><h2>${escapeHtml(t('cloud.bindingTitle'))}</h2><p>${escapeHtml(t('cloud.bindingHint'))}</p></div>
-          <div class="xw-binding-list">
-            <div class="xw-binding-row">
-              <div class="xw-provider"><span class="xw-provider-mark">${MICROSOFT_LOGO}</span><div><strong>Microsoft</strong><span>${escapeHtml(microsoftStatus)}</span></div></div>
-              ${overview.microsoftLinked
-                ? button(t('cloud.unbind'), 'ms-unbind', 'xw-btn xw-btn--danger', disabled)
-                : button(t('cloud.bind'), 'ms-bind', 'xw-btn xw-btn--green', disabled)}
-            </div>
-            <div class="xw-binding-row">
-              <div class="xw-provider"><span class="xw-provider-mark">${SYTRONIC_LOGO}</span><div><strong>${escapeHtml(t('cloud.hubTitle'))}</strong><span>${hubStatus}</span></div></div>
-              ${hub.linked
-                ? button(t('cloud.unbind'), 'hub-unbind', 'xw-btn xw-btn--danger', disabled)
-                : button(t('cloud.bind'), 'hub-bind', 'xw-btn xw-btn--green', disabled)}
-            </div>
-          </div>
-        </section>
-        <section class="xw-section" id="sharing">
-          <div class="xw-section-head"><h2>${escapeHtml(t('web.navSharing'))}</h2><p>${escapeHtml(t('cloud.hubBody'))}</p></div>
-          ${sharingHtml}
-        </section>
-        <div class="xw-grid">
-          <section class="xw-section" id="playtime">
-            <div class="xw-section-head"><h2>${escapeHtml(t('cloud.playtimeTitle'))}</h2><p>${escapeHtml(t('web.cloudPlaytimeNote'))}</p></div>
-            <div class="xw-stat"><span>${escapeHtml(t('cloud.cloudTotal'))}</span><strong>${escapeHtml(duration(playtime.totalSeconds))}</strong></div>
-            ${games ? `<ul class="xw-game-list">${games}</ul>` : `<p class="xw-empty">${escapeHtml(t('cloud.noPlaytime'))}</p>`}
-            <p class="xw-note">${escapeHtml(t('web.localPlaytimeNote'))}</p>
-          </section>
-          <section class="xw-section" id="backups">
-            <div class="xw-section-head"><h2>${escapeHtml(t('cloud.backupTitle'))}</h2><p>${escapeHtml(t('web.backupWebNote'))}</p></div>
-            ${backupsHtml}
-          </section>
-        </div>
-        <section class="xw-section xw-danger-section" id="danger">
-          <div class="xw-section-head"><h2>${escapeHtml(t('cloud.accountTitle'))}</h2><p>${escapeHtml(t('cloud.deleteAccountBody'))}</p></div>
-          ${button(t('cloud.deleteAccount'), 'delete-account', 'xw-btn xw-btn--danger', disabled)}
-        </section>
+        ${activePanel}
       </div>
     </div>`;
   }
@@ -352,7 +354,7 @@
   function render() {
     if (!state.session) {
       content.innerHTML = state.flow && state.flow.type === 'microsoft'
-        ? `<div class="xw-console xw-console--signin"><header class="xw-topbar"><span class="xw-wordmark">SYTRONIC <span>RUNNER</span></span><span class="xw-topbar-caption">ACCOUNT</span></header><div class="xw-signin"><div class="xw-signin-mark">${SYTRONIC_LOGO}</div><h1>${escapeHtml(t('cloud.signInTitle'))}</h1><p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>${flowBox(state.flow)}<p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p></div></div>`
+        ? `<div class="xw-console xw-console--signin"><div class="xw-signin"><div class="xw-signin-mark">${SYTRONIC_LOGO}</div><h1>${escapeHtml(t('cloud.signInTitle'))}</h1><p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>${flowBox(state.flow)}<p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p></div></div>`
         : renderSignedOut();
       return;
     }
@@ -728,7 +730,14 @@
     const target = event.target.closest('[data-action]');
     if (!target || target.disabled) return;
     const action = target.dataset.action;
-    if (action === 'ms-login') void startMicrosoftFlow('login');
+    if (action === 'tab') {
+      const next = target.dataset.tab || '';
+      if (['overview', 'sharing', 'playtime', 'backups'].includes(next) && next !== state.tab) {
+        state.tab = next;
+        render();
+      }
+    }
+    else if (action === 'ms-login') void startMicrosoftFlow('login');
     else if (action === 'hub-login') void startHubFlow('login');
     else if (action === 'ms-bind') void startMicrosoftFlow('link');
     else if (action === 'hub-bind') void startHubFlow('link');
