@@ -259,3 +259,72 @@ test('game display labels combine the profile name, real game name and optional 
   assert.equal(gameDisplayLabel({ name: 'Honkai: Star Rail', presetId: 'starrail', edition: 'unspecified' }, presets), 'Honkai: Star Rail');
   assert.equal(gameDisplayLabel({ name: 'Custom', presetId: 'custom', edition: 'cn' }, presets), 'Custom');
 });
+
+test('cloud account manager links and unlinks Microsoft on the signed-in account', async (t) => {
+  const dataDir = makeTempDir(t);
+  let linkCalls = 0;
+  let unlinkCalls = 0;
+  const user = { id: 8, displayName: 'Hub Tester', email: 'hub@example.com' };
+  const hub = {
+    linked: true,
+    hub: { uid: 77, username: 'hubtester', nickname: 'Hub Tester', avatarUrl: null },
+    sharing: { playtime: false, status: false },
+    linkedAt: '2026-12-26T00:00:00.000Z',
+  };
+  const summary = (microsoftLinked) => ({
+    ok: true,
+    changed: microsoftLinked === false,
+    user,
+    playtime: { totalSeconds: 0, games: [] },
+    backups: [],
+    hub,
+    signInMethod: 'hub',
+    microsoftLinked,
+  });
+  const fetchImpl = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith('/devicecode')) {
+      return new Response(JSON.stringify({ device_code: 'device-link', user_code: 'LINK', verification_uri: 'https://login.microsoft.com/device', interval: 5, expires_in: 900 }), { status: 200 });
+    }
+    if (target.endsWith('/token')) {
+      return new Response(JSON.stringify({ id_token: 'link-id-token', access_token: 'link-access-token' }), { status: 200 });
+    }
+    if (target === 'https://graph.microsoft.com/v1.0/me/photo/$value') return new Response('', { status: 404 });
+    if (target.endsWith('/api/account/microsoft')) {
+      assert.equal(options.headers.Authorization, 'Bearer cloud-session-secret');
+      if (options.method === 'POST') {
+        linkCalls += 1;
+        assert.equal(JSON.parse(options.body).idToken, 'link-id-token');
+        return new Response(JSON.stringify(summary(true)), { status: 200 });
+      }
+      if (options.method === 'DELETE') {
+        unlinkCalls += 1;
+        return new Response(JSON.stringify(summary(false)), { status: 200 });
+      }
+    }
+    throw new Error(`unexpected Microsoft link test URL ${target}`);
+  };
+  const manager = new CloudAccountManager({ dataDir, fetchImpl, apiBase: 'https://cloud.test' });
+  manager.state = {
+    token: 'cloud-session-secret',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    user,
+    hub,
+    signInMethod: 'hub',
+    microsoftLinked: false,
+    avatarDataUrl: 'data:image/png;base64,old',
+  };
+  const prompt = await manager.startMicrosoftLink();
+  assert.equal(prompt.userCode, 'LINK');
+  await assert.rejects(manager.pollLogin(), /Start the Microsoft account action first/);
+  const linked = await manager.pollMicrosoftLink();
+  assert.equal(linked.status, 'success');
+  assert.equal(linkCalls, 1);
+  assert.equal(manager.getPublicState().microsoftLinked, true);
+  assert.equal(manager.getPublicState().signInMethod, 'hub');
+  await manager.unlinkMicrosoft();
+  assert.equal(unlinkCalls, 1);
+  assert.equal(manager.getPublicState().microsoftLinked, false);
+  assert.equal(manager.getPublicState().avatarDataUrl, null);
+  assert.equal(manager.getPublicState().hub.hub.uid, 77);
+});

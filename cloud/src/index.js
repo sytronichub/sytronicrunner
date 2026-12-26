@@ -349,7 +349,7 @@ function normalizeHubIdentity(raw) {
   };
 }
 
-async function hubIdentityCall(env, pathname, payload) {
+async function hubIdentityCall(env, pathname, payload, { includeErrors = false } = {}) {
   const config = hubIdentityConfig(env);
   if (!config) return null;
   try {
@@ -364,8 +364,11 @@ async function hubIdentityCall(env, pathname, payload) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(2_500),
     });
-    if (!response.ok) return null;
     const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      if (!includeErrors) return null;
+      return data && typeof data === 'object' ? data : { ok: false, error: 'hub_identity_request_failed' };
+    }
     return data && typeof data === 'object' ? data : null;
   } catch {
     return null;
@@ -383,6 +386,13 @@ async function bindMicrosoftToHubAccount(env, hubUid, subject) {
     microsoft_subject: subject,
   });
   return data?.ok === true ? normalizeHubIdentity(data.account) : null;
+}
+
+async function unbindMicrosoftFromHubAccount(env, hubUid, subject) {
+  return hubIdentityCall(env, '/api/runner/identity/unbind-microsoft', {
+    uid: hubUid,
+    microsoft_subject: subject,
+  }, { includeErrors: true });
 }
 
 async function adoptMicrosoftSubject(env, userId, subject, now) {
@@ -481,6 +491,51 @@ async function resolveMicrosoftCloudUser(env, subject, displayName, email, now) 
   }
   if (!user) user = await upsertMicrosoftCloudUser(env, subject, displayName, email, now);
   return user;
+}
+
+async function linkMicrosoftToRunnerAccount(env, user, subject, now) {
+  const value = normalizeText(subject, 220);
+  if (!microsoftLinkedFromSubject(value)) throw new HttpError(400, 'Microsoft sign-in did not return a valid account identity.');
+  const link = await env.DB.prepare('SELECT hub_uid FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+  if (!link) throw new HttpError(409, 'Connect a Sytronic Account before linking Microsoft.');
+  const owner = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1 AND id <> ?2').bind(value, user.id).first();
+  if (owner) throw new HttpError(409, 'This Microsoft account is already linked to another Runner Cloud account.');
+  const hubUid = Number(link.hub_uid);
+  const account = await bindMicrosoftToHubAccount(env, hubUid, value);
+  if (!account) throw new HttpError(409, 'This Microsoft account cannot be linked to your Sytronic Account.');
+  if (!(await adoptMicrosoftSubject(env, user.id, value, now))) {
+    throw new HttpError(409, 'This Microsoft account is already linked to another Runner Cloud account.');
+  }
+  await writeHubIdentityFields(env, user.id, account, now);
+  user.subject = value;
+  return user;
+}
+
+async function unlinkMicrosoftFromRunnerAccount(env, user, now) {
+  const link = await env.DB.prepare('SELECT hub_uid FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+  if (!link) throw new HttpError(409, 'Connect a Sytronic Account before unlinking Microsoft.');
+  const hubUid = Number(link.hub_uid);
+  const subject = String(user.subject || '');
+  if (!microsoftLinkedFromSubject(subject)) return { user, changed: false };
+  const fallback = `hub:${hubUid}`;
+  const owner = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1 AND id <> ?2').bind(fallback, user.id).first();
+  if (owner) throw new HttpError(409, 'Could not switch this account back to Sytronic Account sign-in.');
+  const result = await unbindMicrosoftFromHubAccount(env, hubUid, subject);
+  if (!result || result.ok !== true) {
+    const reason = String(result?.error || '');
+    if (reason === 'microsoft_is_last_sign_in_method') {
+      throw new HttpError(409, 'Microsoft is your only Sytronic Account sign-in method. Set a password or add another sign-in method first.');
+    }
+    if (reason === 'microsoft_subject_mismatch') {
+      throw new HttpError(409, 'The Microsoft account binding in Sytronic Account has changed. Refresh and try again.');
+    }
+    throw new HttpError(502, 'Could not update the Microsoft binding in Sytronic Account. Try again.');
+  }
+  await env.DB.prepare('UPDATE users SET subject = ?1, updated_at = ?2 WHERE id = ?3').bind(fallback, now, user.id).run();
+  await env.DB.prepare("UPDATE sessions SET method = 'hub' WHERE user_id = ?1 AND method = 'microsoft'").bind(user.id).run();
+  const updated = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE id = ?1').bind(user.id).first();
+  updated.auth_method = 'hub';
+  return { user: updated, changed: true };
 }
 
 async function handleHubOAuthCallback(request, env) {
@@ -1006,6 +1061,28 @@ async function handle(request, env) {
     }
     return methodNotAllowed(['GET', 'DELETE']);
   }
+  if (path === '/api/account/microsoft') {
+    if (method === 'POST') {
+      const body = await readJson(request, 65_536);
+      let claims;
+      try {
+        claims = await verifyMicrosoftIdToken(body.idToken, env);
+      } catch (error) {
+        // Do not let a mistyped/expired Microsoft link token look like an
+        // expired Sytronic Cloud session to the account manager.
+        if (error instanceof HttpError && error.status === 401) throw new HttpError(400, error.message);
+        throw error;
+      }
+      const subject = `${claims.tid}:${claims.sub}`;
+      const updated = await linkMicrosoftToRunnerAccount(env, user, subject, new Date().toISOString());
+      return json({ ok: true, ...(await summary(env, updated)) });
+    }
+    if (method === 'DELETE') {
+      const result = await unlinkMicrosoftFromRunnerAccount(env, user, new Date().toISOString());
+      return json({ ok: true, ...result, ...(await summary(env, result.user)) });
+    }
+    return methodNotAllowed(['POST', 'DELETE']);
+  }
   if (path === '/api/account') {
     if (method !== 'DELETE') return methodNotAllowed(['DELETE']);
     await env.DB.batch([
@@ -1046,4 +1123,6 @@ export const cloudInternals = {
   escapeHtml,
   resolveMicrosoftCloudUser,
   syncHubMicrosoftBinding,
+  linkMicrosoftToRunnerAccount,
+  unlinkMicrosoftFromRunnerAccount,
 };

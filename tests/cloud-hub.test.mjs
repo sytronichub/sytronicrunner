@@ -296,7 +296,10 @@ test('Microsoft identity binding is shared between Sytronic Account and Runner C
   globalThis.fetch = async (url, init = {}) => {
     const target = new URL(String(url));
     if (target.origin !== 'https://hub.test') throw new Error(`Unexpected fetch in identity bridge test: ${url}`);
-    assert.equal(target.pathname === '/api/runner/identity/lookup' || target.pathname === '/api/runner/identity/bind-microsoft', true);
+    assert.equal(
+      ['/api/runner/identity/lookup', '/api/runner/identity/bind-microsoft', '/api/runner/identity/unbind-microsoft'].includes(target.pathname),
+      true,
+    );
     assert.equal(init.headers.authorization || init.headers.Authorization, 'Bearer profile-secret');
     const body = JSON.parse(init.body);
     let account = null;
@@ -310,6 +313,16 @@ test('Microsoft identity binding is shared between Sytronic Account and Runner C
     }
     account = accounts.get(Number(body.uid)) || null;
     if (!account) return new Response(JSON.stringify({ ok: false, error: 'hub_account_not_found' }), { status: 404 });
+    if (target.pathname === '/api/runner/identity/unbind-microsoft') {
+      if (!account.linked_microsoft_subject) {
+        return new Response(JSON.stringify({ ok: true, changed: false }), { status: 200 });
+      }
+      if (account.linked_microsoft_subject !== body.microsoft_subject) {
+        return new Response(JSON.stringify({ ok: false, error: 'microsoft_subject_mismatch' }), { status: 409 });
+      }
+      account.linked_microsoft_subject = null;
+      return new Response(JSON.stringify({ ok: true, changed: true }), { status: 200 });
+    }
     if (account.linked_microsoft_subject && account.linked_microsoft_subject !== body.microsoft_subject) {
       return new Response(JSON.stringify({ ok: false, error: 'hub_already_has_different_microsoft' }), { status: 409 });
     }
@@ -387,7 +400,23 @@ test('Microsoft identity binding is shared between Sytronic Account and Runner C
   assert.equal(profile.microsoftSubject, 'ms:runnerpush');
   assert.equal(accounts.get(1000).linked_microsoft_subject, 'ms:runnerpush');
 
+  const unlinkedRunner = await cloudInternals.unlinkMicrosoftFromRunnerAccount(
+    env, { id: pushId, subject: 'ms:runnerpush' }, now,
+  );
+  assert.equal(unlinkedRunner.changed, true);
+  assert.equal(unlinkedRunner.user.subject, 'hub:1000');
+  assert.equal(accounts.get(1000).linked_microsoft_subject, null);
+  assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(pushId).subject, 'hub:1000');
+
+  const relinked = await cloudInternals.linkMicrosoftToRunnerAccount(
+    env, { id: pushId, subject: 'hub:1000' }, 'ms:newbind', now,
+  );
+  assert.equal(relinked.subject, 'ms:newbind');
+  assert.equal(accounts.get(1000).linked_microsoft_subject, 'ms:newbind');
+  assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(pushId).subject, 'ms:newbind');
+
   accounts.get(1000).linked_microsoft_subject = null;
+  db.prepare('UPDATE users SET subject = ?1 WHERE id = ?2').run('ms:runnerpush', pushId);
   const wrongSecret = await callWorker(env, '/api/hub/microsoft-binding/released', {
     method: 'POST', token: 'wrong', body: { hub_uid: 1000, microsoft_subject: 'ms:runnerpush' },
   });

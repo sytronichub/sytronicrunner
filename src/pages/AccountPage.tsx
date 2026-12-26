@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../app-context';
 import { PageHead } from '../components/PageHead';
-import { Spinner } from '../components/ui';
+import { Spinner, Switch } from '../components/ui';
 import { formatBytes, formatDate } from '../lib/format';
 import type { CloudBackupSummary, CloudLoginPrompt, CloudOverview } from '../types';
 import { gameDisplayLabel } from '../../shared/game-display.js';
@@ -64,6 +64,8 @@ export function AccountPage() {
       fallbackName,
     );
   const [prompt, setPrompt] = useState<CloudLoginPrompt | null>(null);
+  const [promptMode, setPromptMode] = useState<'login' | 'microsoft-link'>('login');
+  const [microsoftBusy, setMicrosoftBusy] = useState<'binding' | 'unbinding' | null>(null);
   const [hubFlow, setHubFlow] = useState<{ pollToken: string; expiresAt: string; mode: 'login' | 'link' } | null>(null);
   const [hubBusy, setHubBusy] = useState<'login' | 'link' | 'sharing' | 'unlink' | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -115,11 +117,22 @@ export function AccountPage() {
     let timer = 0;
     const tick = async () => {
       try {
-        const result = await window.sytronic.cloudLoginPoll();
+        const result = promptMode === 'microsoft-link'
+          ? await window.sytronic.cloudMicrosoftLinkPoll()
+          : await window.sytronic.cloudLoginPoll();
         if (cancelled) return;
         if (result.status === 'success') {
           setPrompt(null);
           await app.refresh();
+          if (promptMode === 'microsoft-link') {
+            try {
+              setOverview(await window.sytronic.cloudOverview());
+            } catch {
+              /* The refreshed bootstrap state already carries the binding. */
+            }
+            app.toast(t('cloud.microsoftBindSuccess'), undefined, 'success');
+            return;
+          }
           app.toast(t('cloud.signInSuccess'), result.account.displayName, 'success');
           return;
         }
@@ -140,7 +153,7 @@ export function AccountPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [prompt]);
+  }, [prompt, promptMode]);
 
   useEffect(() => {
     if (!hubFlow) return undefined;
@@ -195,6 +208,7 @@ export function AccountPage() {
     setError(null);
     try {
       const next = await window.sytronic.cloudLoginStart();
+      setPromptMode('login');
       setPrompt(next);
       await window.sytronic.cloudOpenLogin();
     } catch (caught) {
@@ -207,6 +221,51 @@ export function AccountPage() {
   const cancelSignIn = async () => {
     setPrompt(null);
     await window.sytronic.cloudLoginCancel();
+  };
+
+  const startMicrosoftBind = async () => {
+    if (signingIn || prompt || microsoftBusy) return;
+    if (!hub.linked) {
+      setError(t('cloud.microsoftLinkNeedsHub'));
+      return;
+    }
+    setMicrosoftBusy('binding');
+    setError(null);
+    try {
+      const next = await window.sytronic.cloudMicrosoftLinkStart();
+      setPromptMode('microsoft-link');
+      setPrompt(next);
+      await window.sytronic.cloudOpenLogin();
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    } finally {
+      setMicrosoftBusy(null);
+    }
+  };
+
+  const unbindMicrosoft = async () => {
+    if (microsoftBusy || hubBusy || !microsoftLinked) return;
+    if (!hub.linked) {
+      app.toast(t('cloud.microsoftUnbindFailed'), t('cloud.microsoftLinkNeedsHub'), 'error');
+      return;
+    }
+    if (!window.confirm(t('cloud.microsoftUnbindConfirm'))) return;
+    setMicrosoftBusy('unbinding');
+    setError(null);
+    try {
+      await window.sytronic.cloudMicrosoftUnlink();
+      await app.refresh();
+      try {
+        setOverview(await window.sytronic.cloudOverview());
+      } catch {
+        /* The binding already changed; the next refresh can reconcile counts. */
+      }
+      app.toast(t('cloud.microsoftUnbindSuccess'), undefined, 'success');
+    } catch (caught) {
+      app.toast(t('cloud.microsoftUnbindFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setMicrosoftBusy(null);
+    }
   };
 
   const startHubFlow = async (mode: 'login' | 'link') => {
@@ -441,6 +500,29 @@ export function AccountPage() {
           </button>
         </div>
       ) : null}
+      {prompt && cloud.signedIn ? (
+        <section className="panel cloud-binding-prompt" role="status">
+          <strong>{t(promptMode === 'microsoft-link' ? 'cloud.microsoftBindPromptTitle' : 'minecraft.loginTitle')}</strong>
+          <p>{t('minecraft.loginBody')}</p>
+          <div className="cloud-login-code-row">
+            <code className="cloud-user-code">{prompt.userCode}</code>
+            <button type="button" className="btn btn-secondary btn-compact" onClick={() => void copyLoginCode(prompt.userCode)}>
+              {codeCopied ? <Check size={14} /> : <Copy size={14} />}
+              <span>{t(codeCopied ? 'minecraft.codeCopied' : 'minecraft.copyCode')}</span>
+            </button>
+          </div>
+          <div className="cloud-login-actions">
+            <button type="button" className="btn btn-secondary btn-compact" onClick={() => void window.sytronic.cloudOpenLogin()}>
+              <ExternalLink size={14} />
+              <span>{t('minecraft.openLoginPage')}</span>
+            </button>
+            <button type="button" className="btn btn-secondary btn-compact" onClick={() => void cancelSignIn()}>
+              <X size={14} />
+              <span>{t('minecraft.cancelLogin')}</span>
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {!cloud.signedIn ? (
         <div className="cloud-grid cloud-grid--signed-out">
@@ -540,30 +622,68 @@ export function AccountPage() {
                   <span className="cloud-provider-mark"><MicrosoftLogo size={15} /></span>
                   <div>
                     <strong>Microsoft</strong>
-                    {microsoftLinked && cloud.user?.email ? <span>{cloud.user.email}</span> : null}
+                    <span>{microsoftLinked ? (cloud.user?.email || t('cloud.bindingConnected')) : t('cloud.bindingNotConnected')}</span>
                   </div>
                 </div>
-                <span className={`cloud-binding-state${microsoftLinked ? ' is-linked' : ''}`}>
-                  {microsoftLinked ? <Check size={12} /> : null}
-                  {t(microsoftLinked ? 'cloud.bindingConnected' : 'cloud.bindingNotConnected')}
-                </span>
+                {microsoftLinked ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger-quiet btn-compact cloud-binding-action"
+                    disabled={Boolean(prompt) || Boolean(microsoftBusy) || Boolean(hubBusy)}
+                    onClick={() => void unbindMicrosoft()}
+                  >
+                    {microsoftBusy === 'unbinding' ? <Spinner size={13} /> : <Unlink size={13} />}
+                    <span>{t('cloud.unbind')}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact cloud-binding-action"
+                    disabled={Boolean(prompt) || Boolean(microsoftBusy) || Boolean(hubBusy) || signingIn}
+                    onClick={() => void startMicrosoftBind()}
+                  >
+                    {microsoftBusy === 'binding' ? <Spinner size={13} /> : <Link2 size={13} />}
+                    <span>{t('cloud.bind')}</span>
+                  </button>
+                )}
               </div>
               <div className="cloud-binding-row">
                 <div className="cloud-binding-provider">
                   <span className="cloud-provider-mark cloud-provider-mark--hub"><SytronicLogo size={20} /></span>
                   <div>
                     <strong>Sytronic Account</strong>
-                    {hub.linked && hub.hub ? <span>@{hub.hub.username} · UID {hub.hub.uid}</span> : null}
+                    <span>
+                      {hub.linked && hub.hub
+                        ? `@${hub.hub.username} · UID ${hub.hub.uid}`
+                        : t('cloud.bindingNotConnected')}
+                    </span>
                   </div>
                 </div>
-                <span className={`cloud-binding-state${hub.linked ? ' is-linked' : ''}`}>
-                  {hub.linked ? <Check size={12} /> : null}
-                  {t(hub.linked ? 'cloud.bindingConnected' : 'cloud.bindingNotConnected')}
-                </span>
+                {hub.linked ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger-quiet btn-compact cloud-binding-action"
+                    disabled={Boolean(hubBusy) || Boolean(hubFlow) || Boolean(prompt) || Boolean(microsoftBusy)}
+                    onClick={() => void unlinkHub()}
+                  >
+                    {hubBusy === 'unlink' ? <Spinner size={13} /> : <Unlink size={13} />}
+                    <span>{t('cloud.unbind')}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact cloud-binding-action"
+                    disabled={Boolean(hubBusy) || Boolean(hubFlow) || Boolean(prompt) || Boolean(microsoftBusy) || signingIn}
+                    onClick={() => void startHubFlow('link')}
+                  >
+                    {hubBusy === 'link' ? <Spinner size={13} /> : <Link2 size={13} />}
+                    <span>{t('cloud.bind')}</span>
+                  </button>
+                )}
               </div>
             </div>
           </section>
-          <section className="panel cloud-hub-panel">
+          {hub.linked ? <section className="panel cloud-hub-panel">
             <div className="cloud-hub-heading">
               <span className="cloud-card-icon"><SytronicLogo size={18} /></span>
               <div>
@@ -571,54 +691,40 @@ export function AccountPage() {
                 <p>{t('cloud.hubBody')}</p>
               </div>
             </div>
-            {hub.linked ? (
-              <div className="cloud-hub-linked">
-                <div className="cloud-hub-identity">
-                  <strong>{hub.hub?.nickname || t('cloud.hubTitle')}</strong>
-                  <span>{hub.hub?.username ? `@${hub.hub.username}` : ''}{hub.hub?.username ? ' · ' : ''}UID {hub.hub?.uid}</span>
-                </div>
-                <button type="button" className="btn btn-danger-quiet btn-compact" disabled={Boolean(hubBusy)} onClick={() => void unlinkHub()}>
-                  {hubBusy === 'unlink' ? <Spinner size={13} /> : <Unlink size={14} />}
-                  <span>{t('cloud.hubUnlink')}</span>
-                </button>
-                <div className="cloud-hub-sharing">
-                  <label className="cloud-share-toggle">
-                    <input
-                      type="checkbox"
-                      checked={hub.sharing.playtime}
-                      disabled={Boolean(hubBusy)}
-                      onChange={(event) => void updateHubSharing(event.target.checked, hub.sharing.status)}
-                    />
-                    <span>
-                      <strong>{t('cloud.hubSharePlaytime')}</strong>
-                      <small>{t('cloud.hubSharePlaytimeHint')}</small>
-                    </span>
-                  </label>
-                  <label className="cloud-share-toggle">
-                    <input
-                      type="checkbox"
-                      checked={hub.sharing.status}
-                      disabled={Boolean(hubBusy)}
-                      onChange={(event) => void updateHubSharing(hub.sharing.playtime, event.target.checked)}
-                    />
-                    <span>
-                      <strong>{t('cloud.hubShareStatus')}</strong>
-                      <small>{t('cloud.hubShareStatusHint')}</small>
-                    </span>
-                  </label>
-                </div>
-                <p className="cloud-muted cloud-hub-note">{t('cloud.hubStorageNote')}</p>
+            <div className="cloud-hub-linked">
+              <div className="cloud-hub-identity">
+                <strong>{hub.hub?.nickname || t('cloud.hubTitle')}</strong>
+                <span>{hub.hub?.username ? `@${hub.hub.username}` : ''}{hub.hub?.username ? ' · ' : ''}UID {hub.hub?.uid}</span>
               </div>
-            ) : (
-              <div className="cloud-hub-unlinked">
-                <p className="cloud-muted">{t('cloud.hubBody')}</p>
-                <button type="button" id="cloud-hub-link" className="btn btn-primary btn-compact" disabled={Boolean(hubFlow) || Boolean(hubBusy)} onClick={() => void startHubFlow('link')}>
-                  {hubBusy === 'link' ? <Spinner size={14} /> : <SytronicLogo size={15} />}
-                  <span>{hubBusy === 'link' ? t('cloud.hubConnecting') : t('cloud.hubConnect')}</span>
-                </button>
+              <div className="cloud-hub-sharing">
+                <div className="cloud-share-toggle">
+                  <span>
+                    <strong>{t('cloud.hubSharePlaytime')}</strong>
+                    <small>{t('cloud.hubSharePlaytimeHint')}</small>
+                  </span>
+                  <Switch
+                    checked={hub.sharing.playtime}
+                    disabled={Boolean(hubBusy)}
+                    label={t('cloud.hubSharePlaytime')}
+                    onChange={(next) => void updateHubSharing(next, hub.sharing.status)}
+                  />
+                </div>
+                <div className="cloud-share-toggle">
+                  <span>
+                    <strong>{t('cloud.hubShareStatus')}</strong>
+                    <small>{t('cloud.hubShareStatusHint')}</small>
+                  </span>
+                  <Switch
+                    checked={hub.sharing.status}
+                    disabled={Boolean(hubBusy)}
+                    label={t('cloud.hubShareStatus')}
+                    onChange={(next) => void updateHubSharing(hub.sharing.playtime, next)}
+                  />
+                </div>
               </div>
-            )}
-          </section>
+              <p className="cloud-muted cloud-hub-note">{t('cloud.hubStorageNote')}</p>
+            </div>
+          </section> : null}
           <div className="cloud-grid">
             {playtimeCard}
             <section className="panel cloud-card cloud-backup-card">

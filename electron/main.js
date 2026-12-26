@@ -1092,6 +1092,24 @@ function registerIpc() {
     cloudAuth.cancelLogin();
     return true;
   });
+  handle('cloud:microsoft-link-start', () => cloudAuth.startMicrosoftLink());
+  handle('cloud:microsoft-link-poll', async () => {
+    const result = await cloudAuth.pollMicrosoftLink();
+    if (result.status === 'success') {
+      publishCloudState();
+      void syncCloudPresence();
+    }
+    return result;
+  });
+  handle('cloud:microsoft-link-cancel', () => {
+    cloudAuth.cancelLogin();
+    return true;
+  });
+  handle('cloud:microsoft-unlink', async () => {
+    const result = await cloudAuth.unlinkMicrosoft();
+    publishCloudState();
+    return result;
+  });
   handle('cloud:logout', async () => {
     try {
       await cloudAuth.syncPresence(null);

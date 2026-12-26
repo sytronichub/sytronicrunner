@@ -49,7 +49,7 @@ The homepage app previews are responsive **HTML/CSS recreations** of the real Sy
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.18-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.19-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -192,6 +192,13 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - When signed in, the sidebar **Account** icon and the account hero use the user's avatar: the Hub avatar, or the Microsoft Graph photo fetched during Microsoft device-code sign-in (scope `User.Read`). If no photo is available, an initial-letter avatar is shown instead.
 - Game records and presence remain in Sytronic Cloud D1. Hub reads the shared summary server-to-server and does not store a copy. Hub sign-in/linking and Microsoft sign-in/binding live in `F:\SYHubNew\sytronichub`; setup notes are in `cloud/README.md` and `docs/RUNNER-SSO.md` there.
 
+## 0.6.19 highlights
+
+- Account binding follows the Sytronic Account layout: Microsoft and Sytronic Account each have **Bind / Unbind** controls, with the button reflecting the current state.
+- Microsoft can be linked to or unlinked from the signed-in account from Runner itself (its binding stays shared with Sytronic Account).
+- Hub-sharing permissions (playtime and current game) now use accessible switch controls instead of checkboxes.
+- The Hub profile page now shows opted-in playtime and current-game cards at the top of the right sidebar; the current-game card is omitted when no game is running.
+
 ## 0.6.18 highlights
 
 - Account sign-in buttons, login-method badge and account-binding rows now use the official Microsoft four-square logo and the Sytronic Hub logo.
@@ -260,7 +267,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.18` matches the `v0.6.18` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.19` matches the `v0.6.19` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -369,8 +376,8 @@ scripts/
   validate-minecraft-installers.mjs  Optional live full-game/installer validation harness
 tests/
   backend.test.mjs        13 unit/integration tests
-  cloud.test.mjs           8 playtime/local queue/cloud auth/Hub SSO manager/text backup/game label/Worker helper tests
-  cloud-hub.test.mjs       1 Worker-route integration test for Hub link/login, sharing, presence and profile bridge
+  cloud.test.mjs           9 playtime/local queue/cloud auth/Hub SSO manager/text backup/game label/Worker helper tests
+  cloud-hub.test.mjs       2 Worker-route integration tests for Hub link/login, sharing, presence, profile bridge and shared Microsoft binding
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests

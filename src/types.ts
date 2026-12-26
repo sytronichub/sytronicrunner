@@ -406,6 +406,10 @@ export interface SytronicBridge {
   cloudLoginCancel(): Promise<boolean>;
   cloudOpenLogin(): Promise<boolean>;
   cloudLogout(): Promise<boolean>;
+  cloudMicrosoftLinkStart(): Promise<CloudLoginPrompt>;
+  cloudMicrosoftLinkPoll(): Promise<CloudLoginPoll>;
+  cloudMicrosoftLinkCancel(): Promise<boolean>;
+  cloudMicrosoftUnlink(): Promise<CloudOverview & { ok: boolean; changed?: boolean }>;
   cloudHubLoginStart(): Promise<CloudHubAuthStart>;
   cloudHubLinkStart(): Promise<CloudHubAuthStart>;
   cloudHubAuthPoll(pollToken: string): Promise<CloudHubAuthPoll>;

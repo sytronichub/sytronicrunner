@@ -3619,20 +3619,23 @@ code {
 .cloud-hub-heading > div { min-width: 0; }
 .cloud-hub-heading h2 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.35; }
 .cloud-hub-heading p { max-width: 780px; margin: 5px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
-.cloud-hub-linked { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 18px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cloud-hub-linked { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 12px 18px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .cloud-hub-identity { display: flex; flex-direction: column; min-width: 0; }
 .cloud-hub-identity strong { font-size: 12.5px; font-weight: 600; }
 .cloud-hub-identity span { margin-top: 2px; color: var(--muted); font-family: var(--mono); font-size: 10px; overflow-wrap: anywhere; }
 .cloud-hub-sharing { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
-.cloud-share-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); cursor: pointer; }
-.cloud-share-toggle input[type='checkbox'] { flex: none; width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--accent); }
-.cloud-share-toggle > span { min-width: 0; }
+.cloud-share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); }
+.cloud-share-toggle > span { flex: 1; min-width: 0; }
+.cloud-share-toggle .switch { flex: none; margin-top: 1px; }
 .cloud-share-toggle strong { display: block; font-size: 11.5px; font-weight: 600; line-height: 1.4; }
 .cloud-share-toggle small { display: block; margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
 .cloud-hub-note { grid-column: 1 / -1; font-size: 10px; }
 .cloud-hub-unlinked { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .cloud-hub-unlinked .cloud-muted { max-width: 720px; }
 .cloud-login-box { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 16px; padding: 14px 15px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-soft); }
+.cloud-binding-prompt { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; padding: 14px 15px; }
+.cloud-binding-prompt strong { font-size: 12px; }
+.cloud-binding-prompt p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .cloud-login-box strong { font-size: 12px; }
 .cloud-login-box p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .cloud-login-code-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 6px 0 4px; }
@@ -3672,6 +3675,7 @@ code {
 .cloud-binding-provider > div { min-width: 0; }
 .cloud-binding-provider strong { display: block; font-size: 11.5px; font-weight: 600; line-height: 1.4; }
 .cloud-binding-provider > div > span { display: block; margin-top: 2px; color: var(--muted); font-family: var(--mono); font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.cloud-binding-action { flex: none; justify-content: center; min-width: 74px; }
 .cloud-binding-state { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 9.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
 .cloud-binding-state.is-linked { border-color: #cbd9c4; color: #3f6e38; background: #f3f8f0; }
 .account-nav-avatar { position: relative; display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; overflow: hidden; border-radius: 50%; color: var(--accent); background: var(--accent-soft); font-size: 8px; font-weight: 700; line-height: 1; }

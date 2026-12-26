@@ -144,7 +144,17 @@ export class CloudAccountManager {
   }
 
   async startLogin() {
-    if (this.pending) throw new Error('A Sytronic Cloud sign-in is already in progress.');
+    return this.beginDeviceLogin('login');
+  }
+
+  async startMicrosoftLink() {
+    if (!this.state?.token) throw new Error('Sign in to Sytronic Cloud first.');
+    if (this.state?.microsoftLinked) throw new Error('Microsoft account is already linked.');
+    return this.beginDeviceLogin('link');
+  }
+
+  async beginDeviceLogin(mode) {
+    if (this.pending) throw new Error('A Microsoft account action is already in progress.');
     const result = await postForm(this.fetchImpl, `${tenantBase()}/devicecode`, {
       client_id: MICROSOFT_CLIENT_ID,
       scope: CLOUD_SCOPE,
@@ -158,6 +168,7 @@ export class CloudAccountManager {
       verificationUri: String(result.data.verification_uri || 'https://login.microsoft.com/device'),
       interval: Math.max(1, Number(result.data.interval) || 5),
       expiresIn: Math.max(60, Number(result.data.expires_in) || 900),
+      mode,
     };
     return {
       userCode: this.pending.userCode,
@@ -168,8 +179,18 @@ export class CloudAccountManager {
   }
 
   async pollLogin() {
+    return this.completePendingLogin('login');
+  }
+
+  async pollMicrosoftLink() {
+    return this.completePendingLogin('link');
+  }
+
+  async completePendingLogin(mode) {
     const pending = this.pending;
-    if (!pending) throw new Error('Start Sytronic Cloud sign-in first.');
+    if (!pending || (pending.mode || 'login') !== mode) {
+      throw new Error('Start the Microsoft account action first.');
+    }
     const result = await postForm(this.fetchImpl, `${tenantBase()}/token`, {
       grant_type: SESSION_GRANT,
       client_id: MICROSOFT_CLIENT_ID,
@@ -191,6 +212,24 @@ export class CloudAccountManager {
     }
     this.pending = null;
     const avatarPromise = fetchMicrosoftAvatar(this.fetchImpl, result.data.access_token);
+    if (mode === 'link') {
+      const linked = await this.request('/api/account/microsoft', {
+        method: 'POST',
+        body: { idToken: result.data.id_token },
+      });
+      const avatarDataUrl = await avatarPromise;
+      if (!linked?.user?.id) throw new Error('Sytronic Cloud did not return the linked account.');
+      if (this.state) {
+        this.state.user = linked.user;
+        this.state.hub = linked.hub || this.state.hub;
+        this.state.signInMethod = linked.signInMethod || this.state.signInMethod;
+        this.state.microsoftLinked = linked.microsoftLinked ?? true;
+        if (avatarDataUrl) this.state.avatarDataUrl = avatarDataUrl;
+        this.save();
+        this.changed();
+      }
+      return { status: 'success', account: linked.user };
+    }
     const session = await this.request('/api/auth/microsoft', {
       method: 'POST',
       body: { idToken: result.data.id_token },
@@ -320,6 +359,20 @@ export class CloudAccountManager {
     const result = await this.request('/api/hub/link', { method: 'DELETE' });
     if (this.state) {
       this.state.hub = result?.hub || emptyHubSummary();
+      this.save();
+      this.changed();
+    }
+    return result;
+  }
+
+  async unlinkMicrosoft() {
+    const result = await this.request('/api/account/microsoft', { method: 'DELETE' });
+    if (this.state) {
+      if (result?.user) this.state.user = result.user;
+      if (result?.hub) this.state.hub = result.hub;
+      if (result?.signInMethod) this.state.signInMethod = result.signInMethod;
+      if (typeof result?.microsoftLinked === 'boolean') this.state.microsoftLinked = result.microsoftLinked;
+      if (result?.microsoftLinked === false) this.state.avatarDataUrl = null;
       this.save();
       this.changed();
     }
