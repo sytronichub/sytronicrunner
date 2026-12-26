@@ -147,6 +147,7 @@ export interface CloudAccountState {
   hub: CloudHubSummary;
   signInMethod: 'microsoft' | 'hub' | null;
   microsoftLinked: boolean | null;
+  avatarDataUrl: string | null;
 }
 
 export interface CloudHubAccount {

@@ -338,6 +338,10 @@ export function AccountPage() {
   const cloudTotal = durationParts(overview?.playtime.totalSeconds || 0);
   const signInMethod = cloud.signInMethod || overview?.signInMethod || null;
   const microsoftLinked = cloud.microsoftLinked ?? overview?.microsoftLinked ?? false;
+  const avatarUrl =
+    signInMethod === 'hub'
+      ? hub.hub?.avatarUrl || cloud.avatarDataUrl
+      : cloud.avatarDataUrl || hub.hub?.avatarUrl;
 
   const playtimeCard = (
     <section className="panel cloud-card cloud-playtime-card">
@@ -461,7 +465,18 @@ export function AccountPage() {
         <>
           <section className="panel cloud-account-panel cloud-account-hero">
             <div className="cloud-account-identity">
-              <span className="cloud-avatar cloud-avatar--lg">{(cloud.user?.displayName || 'S').slice(0, 1).toUpperCase()}</span>
+              <span className="cloud-avatar cloud-avatar--lg" aria-hidden="true">
+                <span>{(cloud.user?.displayName || 'S').slice(0, 1).toUpperCase()}</span>
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt=""
+                    onError={(event) => {
+                      event.currentTarget.style.display = 'none';
+                    }}
+                  />
+                ) : null}
+              </span>
               <div className="cloud-account-copy">
                 <div className="cloud-account-caption-row">
                   <span className="cloud-account-caption">{t('cloud.accountCaption')}</span>

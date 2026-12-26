@@ -188,6 +188,7 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - Sytronic Hub SSO uses OAuth 2.0 through the Cloud worker. A linked Hub account can independently opt in to show the total completed playtime and the current game ("playing…") on its Hub profile. Presence is heartbeated only during a game and expires server-side after three minutes.
 - A Hub account with a linked Microsoft identity reuses the matching existing Microsoft-based Runner Cloud account on Hub sign-in (no email-only guessing); a plain Hub account can still link or sign in independently.
 - The **Account** page shows the current sign-in method (Microsoft or Sytronic Hub) and account-binding details for both Microsoft and Sytronic Hub. Per-game playtime labels show `<profile name>（<real game name> (<region>)）`; the region suffix is omitted when the profile is not region-specific.
+- When signed in, the sidebar **Account** icon and the account hero use the user's avatar: the Hub avatar, or the Microsoft Graph photo fetched during Microsoft device-code sign-in (scope `User.Read`). If no photo is available, an initial-letter avatar is shown instead.
 - Game records and presence remain in Sytronic Cloud D1. Hub reads the shared summary server-to-server and does not store a copy. Hub sign-in/linking and Microsoft sign-in/binding live in `F:\SYHubNew\sytronichub`; setup notes are in `cloud/README.md` and `docs/RUNNER-SSO.md` there.
 
 ## 0.6.16 highlights

@@ -20,6 +20,6 @@ MICROSOFT_CLIENT_ID = "a943663f-425f-4df0-9e96-27a02e5267d1"
 SESSION_DAYS = "30"
 SYTRONIC_HUB_ORIGIN = "https://account.sytronichub.com"
 SYTRONIC_HUB_REDIRECT_URI = "https://sytronic-cloud.sytronichub.com/api/hub/oauth/callback"
-# Before enabling Hub SSO add SYTRONIC_HUB_CLIENT_ID (not sensitive; [vars] or
-# secret) and store SYTRONIC_HUB_CLIENT_SECRET + SYTRONIC_HUB_PROFILE_SECRET
-# with `wrangler secret put`.
+SYTRONIC_HUB_CLIENT_ID = "sytronic-runner-cloud"
+# Store SYTRONIC_HUB_CLIENT_SECRET + SYTRONIC_HUB_PROFILE_SECRET with
+# `wrangler secret put` (production values are derived in Syhub settings).

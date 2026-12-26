@@ -54,6 +54,13 @@ export function Sidebar() {
   const app = useApp();
   const { data, page, setPage, t } = app;
   const { profiles, activeProfileId } = data.workspace;
+  const cloud = data.runtime.cloud;
+  const accountAvatarUrl = !cloud.signedIn
+    ? null
+    : cloud.signInMethod === 'hub'
+      ? cloud.hub?.hub?.avatarUrl || cloud.avatarDataUrl
+      : cloud.avatarDataUrl || cloud.hub?.hub?.avatarUrl;
+  const accountInitial = (cloud.user?.displayName || '?').slice(0, 1).toUpperCase();
   const running = data.runtime.runningProfileIds;
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -280,7 +287,22 @@ export function Sidebar() {
           aria-current={page === 'cloud' ? 'page' : undefined}
           onClick={() => setPage('cloud')}
         >
-          <User size={16} strokeWidth={1.8} />
+          {cloud.signedIn ? (
+            <span className="account-nav-avatar" aria-hidden="true">
+              <span>{accountInitial}</span>
+              {accountAvatarUrl ? (
+                <img
+                  src={accountAvatarUrl}
+                  alt=""
+                  onError={(event) => {
+                    event.currentTarget.style.display = 'none';
+                  }}
+                />
+              ) : null}
+            </span>
+          ) : (
+            <User size={16} strokeWidth={1.8} />
+          )}
           <span>{t('nav.cloud')}</span>
         </button>
         <button

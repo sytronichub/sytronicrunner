@@ -88,6 +88,10 @@ test('cloud account manager exchanges a Microsoft device-code ID token for a Syt
       }), { status: 200 });
     }
     if (target.endsWith('/api/auth/logout')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (target === 'https://graph.microsoft.com/v1.0/me/photo/$value') {
+      assert.equal(options.headers.Authorization, 'Bearer access-1');
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    }
     throw new Error(`unexpected cloud test URL ${target}`);
   };
   const manager = new CloudAccountManager({ dataDir, safeStorage, fetchImpl, apiBase: 'https://cloud.test' });
@@ -98,6 +102,7 @@ test('cloud account manager exchanges a Microsoft device-code ID token for a Syt
   assert.equal(success.status, 'success');
   assert.equal(success.account.displayName, 'Cloud Tester');
   assert.equal(manager.getPublicState().signedIn, true);
+  assert.equal(manager.getPublicState().avatarDataUrl, `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`);
   const stored = fs.readFileSync(path.join(dataDir, 'cloud-account.json'), 'utf8');
   assert.equal(stored.includes('cloud-session-secret'), false, 'raw session token is encrypted at rest');
   const loaded = new CloudAccountManager({ dataDir, safeStorage, fetchImpl, apiBase: 'https://cloud.test' }).load();

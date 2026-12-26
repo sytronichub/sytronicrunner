@@ -4,7 +4,8 @@ import { writeJsonAtomic } from './util.js';
 import { MICROSOFT_CLIENT_ID } from './minecraft-auth.js';
 
 const SESSION_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
-const CLOUD_SCOPE = 'openid profile email';
+const CLOUD_SCOPE = 'openid profile email User.Read';
+const MICROSOFT_GRAPH_PHOTO = 'https://graph.microsoft.com/v1.0/me/photo/$value';
 const DEFAULT_API_BASE = 'https://sytronic-cloud.sytronichub.com';
 
 function emptyHubSummary() {
@@ -41,6 +42,24 @@ async function postForm(fetchImpl, url, values) {
     throw new Error('Could not reach Microsoft sign-in. Check your internet connection.');
   }
   return { ok: response.ok, status: response.status, data: await readJsonResponse(response) };
+}
+
+async function fetchMicrosoftAvatar(fetchImpl, accessToken) {
+  if (!accessToken) return null;
+  try {
+    const response = await fetchImpl(MICROSOFT_GRAPH_PHOTO, {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'image/*' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return null;
+    const type = String(response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!type.startsWith('image/')) return null;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > 512 * 1024) return null;
+    return `data:${type};base64,${bytes.toString('base64')}`;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -116,6 +135,7 @@ export class CloudAccountManager {
       hub: this.state?.hub || emptyHubSummary(),
       signInMethod: this.state?.signInMethod || null,
       microsoftLinked: this.state?.microsoftLinked ?? null,
+      avatarDataUrl: this.state?.avatarDataUrl || null,
     };
   }
 
@@ -170,12 +190,14 @@ export class CloudAccountManager {
       throw new Error(result.data?.error_description || error || `Microsoft sign-in failed (${result.status}).`);
     }
     this.pending = null;
+    const avatarPromise = fetchMicrosoftAvatar(this.fetchImpl, result.data.access_token);
     const session = await this.request('/api/auth/microsoft', {
       method: 'POST',
       body: { idToken: result.data.id_token },
       auth: false,
     });
     if (!session?.token || !session?.user?.id) throw new Error('Sytronic Cloud did not return a session.');
+    const avatarDataUrl = await avatarPromise;
     this.state = {
       token: session.token,
       expiresAt: session.expiresAt,
@@ -183,6 +205,7 @@ export class CloudAccountManager {
       hub: session.hub || emptyHubSummary(),
       signInMethod: session.signInMethod || 'microsoft',
       microsoftLinked: session.microsoftLinked ?? true,
+      avatarDataUrl,
     };
     this.save();
     this.changed();
