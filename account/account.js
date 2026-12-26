@@ -192,26 +192,33 @@
   }
 
   function renderLoading() {
-    return `<section class="xw-card xw-loading">
-      <span class="xw-spinner" aria-hidden="true"></span>
-      <p>${escapeHtml(state.loadError || t('web.loading'))}</p>
-      ${state.loadError ? button(t('web.retry'), 'refresh') : ''}
-    </section>`;
+    return `<div class="xw-console">
+      <div class="xw-loading">
+        <span class="xw-spinner" aria-hidden="true"></span>
+        <p>${escapeHtml(state.loadError || t('web.loading'))}</p>
+        ${state.loadError ? button(t('web.retry'), 'refresh') : ''}
+      </div>
+    </div>`;
   }
 
   function renderSignedOut() {
     const flow = state.flow;
-    return `<section class="xw-card xw-signin-card">
-      <div class="xw-signin-mark">${SYTRONIC_LOGO}</div>
-      <p class="xw-kicker">${escapeHtml(t('web.eyebrow'))}</p>
-      <h1>${escapeHtml(t('cloud.signInTitle'))}</h1>
-      <p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>
-      ${flow ? flowBox(flow) : `<div class="xw-signin-actions">
-        <button type="button" class="xw-btn xw-btn--green xw-btn--wide" data-action="ms-login" ${state.busy ? 'disabled' : ''}>${MICROSOFT_LOGO}<span>${escapeHtml(t('cloud.signIn'))}</span></button>
-        <button type="button" class="xw-btn xw-btn--secondary xw-btn--wide" data-action="hub-login" ${state.busy ? 'disabled' : ''}>${SYTRONIC_LOGO}<span>${escapeHtml(t('cloud.hubSignIn'))}</span></button>
-      </div>`}
-      <p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p>
-    </section>`;
+    return `<div class="xw-console xw-console--signin">
+      <header class="xw-topbar">
+        <span class="xw-wordmark">SYTRONIC <span>RUNNER</span></span>
+        <span class="xw-topbar-caption">ACCOUNT</span>
+      </header>
+      <div class="xw-signin">
+        <div class="xw-signin-mark">${SYTRONIC_LOGO}</div>
+        <h1>${escapeHtml(t('cloud.signInTitle'))}</h1>
+        <p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>
+        ${flow ? flowBox(flow) : `<div class="xw-signin-actions">
+          <button type="button" class="xw-btn xw-btn--green xw-btn--wide" data-action="ms-login" ${state.busy ? 'disabled' : ''}>${MICROSOFT_LOGO}<span>${escapeHtml(t('cloud.signIn'))}</span></button>
+          <button type="button" class="xw-btn xw-btn--secondary xw-btn--wide" data-action="hub-login" ${state.busy ? 'disabled' : ''}>${SYTRONIC_LOGO}<span>${escapeHtml(t('cloud.hubSignIn'))}</span></button>
+        </div>`}
+        <p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p>
+      </div>
+    </div>`;
   }
 
   function renderSignedIn() {
@@ -224,15 +231,28 @@
     const locked = Boolean(state.busy) || Boolean(state.flow);
     const disabled = locked ? 'disabled' : '';
     const signedInLabel = overview.signInMethod === 'hub' ? t('cloud.loginMethodHub') : t('cloud.loginMethodMicrosoft');
+    const hubProfile = hub?.linked && hub.hub ? hub.hub : null;
+    const displayName =
+      String(hubProfile?.nickname || '').trim() ||
+      String(hubProfile?.username || '').trim() ||
+      String(user.displayName || '').trim() ||
+      t('cloud.accountTitle');
     const avatarUrl = hub.hub?.avatarUrl || '';
-    const initial = String(user.displayName || 'S').trim().slice(0, 1).toUpperCase() || 'S';
+    const initial = String(displayName || 'S').trim().slice(0, 1).toUpperCase() || 'S';
     const avatar = avatarUrl
       ? `<span class="xw-avatar"><img src="${escapeHtml(avatarUrl)}" alt="" onerror="this.remove()"><span>${escapeHtml(initial)}</span></span>`
       : `<span class="xw-avatar"><span>${escapeHtml(initial)}</span></span>`;
-    const games = (playtime.games || []).map((game) => `<li class="xw-game">
-      <div class="xw-game-name"><strong>${escapeHtml(game.gameName || game.profileId || '')}</strong><span>${escapeHtml(t('web.sessionsCount', { count: Number(game.sessions) || 0 }))}${game.lastPlayedAt ? ` · ${escapeHtml(t('web.lastPlayed'))} ${escapeHtml(formatDate(game.lastPlayedAt))}` : ''}</span></div>
-      <span class="xw-game-duration">${escapeHtml(duration(game.totalSeconds))}</span>
-    </li>`).join('');
+    const games = (playtime.games || []).map((game) => {
+      const metadata = [
+        t('web.sessionsCount', { count: Number(game.sessions) || 0 }),
+        game.deviceName || t('web.unknownDevice'),
+        game.lastPlayedAt ? `${t('web.lastPlayed')} ${formatDate(game.lastPlayedAt)}` : '',
+      ].filter(Boolean).join(' · ');
+      return `<li class="xw-game">
+        <div class="xw-game-name"><strong>${escapeHtml(game.gameName || game.profileId || '')}</strong><span>${escapeHtml(metadata)}</span></div>
+        <span class="xw-game-duration">${escapeHtml(duration(game.totalSeconds))}</span>
+      </li>`;
+    }).join('');
     const backupsHtml = backups.length
       ? `<ul class="xw-backup-list">${backups.map((backup) => `<li class="xw-backup">
           <div><strong>${escapeHtml(backup.name || 'Backup')}</strong><span>${escapeHtml(formatDate(backup.createdAt))} · ${escapeHtml(formatBytes(backup.sizeBytes))}</span></div>
@@ -262,78 +282,77 @@
       ? `@${escapeHtml(hub.hub.username || '')} · UID ${escapeHtml(hub.hub.uid)}`
       : escapeHtml(t('cloud.bindingNotConnected'));
 
-    return `<section class="xw-hero" id="overview">
-        <div class="xw-hero-profile">
-          ${avatar}
-          <div class="xw-hero-copy">
-            <p class="xw-kicker">${escapeHtml(t('cloud.accountCaption'))}</p>
-            <h1>${escapeHtml(user.displayName || t('cloud.accountTitle'))}</h1>
-            <p class="xw-hero-email">${escapeHtml(user.email || t('cloud.accountHint'))}</p>
-            <span class="xw-method-pill">${overview.signInMethod === 'hub' ? SYTRONIC_LOGO : MICROSOFT_LOGO}<span>${escapeHtml(signedInLabel)}</span></span>
+    return `<div class="xw-console" id="overview">
+      <header class="xw-header">
+        <div class="xw-topbar">
+          <span class="xw-wordmark">SYTRONIC <span>RUNNER</span></span>
+          <div class="xw-topbar-actions">
+            ${button(state.busy === 'refresh' ? t('cloud.refreshing') : t('cloud.refresh'), 'refresh', 'xw-btn xw-btn--top', `data-refresh="1" ${locked ? 'disabled' : ''}`)}
+            ${button(t('cloud.signOut'), 'signout', 'xw-btn xw-btn--top', `data-signout="1" ${locked ? 'disabled' : ''}`)}
           </div>
         </div>
-        <div class="xw-hero-actions">
-          ${button(state.busy === 'refresh' ? t('cloud.refreshing') : t('cloud.refresh'), 'refresh', 'xw-btn xw-btn--hero', `data-refresh="1" ${locked ? 'disabled' : ''}`)}
-          ${button(t('cloud.signOut'), 'signout', 'xw-btn xw-btn--hero', `data-signout="1" ${locked ? 'disabled' : ''}`)}
+        <div class="xw-profile">
+          ${avatar}
+          <div class="xw-profile-copy">
+            <p class="xw-profile-caption">${escapeHtml(t('cloud.accountCaption'))}</p>
+            <h1>${escapeHtml(displayName)}</h1>
+            <p class="xw-profile-meta">${escapeHtml(user.email || t('cloud.accountHint'))}<span aria-hidden="true"> • </span>${escapeHtml(signedInLabel)}</p>
+          </div>
         </div>
-      </section>
-      <div class="xw-columns">
-        <aside class="xw-sidebar">
-          <p class="xw-sidebar-title">${escapeHtml(t('web.eyebrow'))}</p>
-          <nav class="xw-side-nav" aria-label="${escapeHtml(t('cloud.title'))}">
-            <a href="#overview" class="is-active"><span class="xw-nav-dot"></span>${escapeHtml(t('web.navOverview'))}</a>
-            <a href="#sharing"><span class="xw-nav-dot"></span>${escapeHtml(t('web.navSharing'))}</a>
-            <a href="#playtime"><span class="xw-nav-dot"></span>${escapeHtml(t('web.navPlaytime'))}</a>
-            <a href="#backups"><span class="xw-nav-dot"></span>${escapeHtml(t('web.navBackups'))}</a>
-          </nav>
-          <div class="xw-sidebar-line"></div>
-          <p class="xw-sidebar-note">${escapeHtml(t('web.cloudPlaytimeNote'))}</p>
-        </aside>
-        <div class="xw-main">
-          ${state.flow ? `<section class="xw-card xw-flow-card">${flowBox(state.flow)}</section>` : ''}
-          <section class="xw-card" id="account">
-            <div class="xw-card-heading"><div><p class="xw-card-kicker">${escapeHtml(t('cloud.accountCaption'))}</p><h2>${escapeHtml(t('cloud.bindingTitle'))}</h2><p>${escapeHtml(t('cloud.bindingHint'))}</p></div></div>
-            <div class="xw-binding-list">
-              <div class="xw-binding-row">
-                <div class="xw-provider"><span class="xw-provider-mark">${MICROSOFT_LOGO}</span><div><strong>Microsoft</strong><span>${escapeHtml(microsoftStatus)}</span></div></div>
-                ${overview.microsoftLinked
-                  ? button(t('cloud.unbind'), 'ms-unbind', 'xw-btn xw-btn--danger xw-btn--small', disabled)
-                  : button(t('cloud.bind'), 'ms-bind', 'xw-btn xw-btn--green xw-btn--small', disabled)}
-              </div>
-              <div class="xw-binding-row">
-                <div class="xw-provider"><span class="xw-provider-mark">${SYTRONIC_LOGO}</span><div><strong>${escapeHtml(t('cloud.hubTitle'))}</strong><span>${hubStatus}</span></div></div>
-                ${hub.linked
-                  ? button(t('cloud.unbind'), 'hub-unbind', 'xw-btn xw-btn--danger xw-btn--small', disabled)
-                  : button(t('cloud.bind'), 'hub-bind', 'xw-btn xw-btn--green xw-btn--small', disabled)}
-              </div>
+        <nav class="xw-tabs" aria-label="${escapeHtml(t('cloud.title'))}">
+          <a href="#overview" class="is-active">${escapeHtml(t('web.navOverview'))}</a>
+          <a href="#sharing">${escapeHtml(t('web.navSharing'))}</a>
+          <a href="#playtime">${escapeHtml(t('web.navPlaytime'))}</a>
+          <a href="#backups">${escapeHtml(t('web.navBackups'))}</a>
+        </nav>
+      </header>
+      <div class="xw-console-body">
+        ${state.flow ? `<div class="xw-flow-block">${flowBox(state.flow)}</div>` : ''}
+        <section class="xw-section" id="account">
+          <div class="xw-section-head"><h2>${escapeHtml(t('cloud.bindingTitle'))}</h2><p>${escapeHtml(t('cloud.bindingHint'))}</p></div>
+          <div class="xw-binding-list">
+            <div class="xw-binding-row">
+              <div class="xw-provider"><span class="xw-provider-mark">${MICROSOFT_LOGO}</span><div><strong>Microsoft</strong><span>${escapeHtml(microsoftStatus)}</span></div></div>
+              ${overview.microsoftLinked
+                ? button(t('cloud.unbind'), 'ms-unbind', 'xw-btn xw-btn--danger', disabled)
+                : button(t('cloud.bind'), 'ms-bind', 'xw-btn xw-btn--green', disabled)}
             </div>
-          </section>
-          <section class="xw-card" id="sharing">
-            <div class="xw-card-heading"><div><p class="xw-card-kicker">${escapeHtml(t('cloud.hubTitle'))}</p><h2>${escapeHtml(t('web.navSharing'))}</h2><p>${escapeHtml(t('cloud.hubBody'))}</p></div></div>
-            ${sharingHtml}
-          </section>
-          <section class="xw-card" id="playtime">
-            <div class="xw-card-heading"><div><p class="xw-card-kicker">${escapeHtml(t('web.navPlaytime'))}</p><h2>${escapeHtml(t('cloud.playtimeTitle'))}</h2><p>${escapeHtml(t('web.cloudPlaytimeNote'))}</p></div></div>
-            <div class="xw-total"><span>${escapeHtml(t('cloud.cloudTotal'))}</span><strong>${escapeHtml(duration(playtime.totalSeconds))}</strong></div>
+            <div class="xw-binding-row">
+              <div class="xw-provider"><span class="xw-provider-mark">${SYTRONIC_LOGO}</span><div><strong>${escapeHtml(t('cloud.hubTitle'))}</strong><span>${hubStatus}</span></div></div>
+              ${hub.linked
+                ? button(t('cloud.unbind'), 'hub-unbind', 'xw-btn xw-btn--danger', disabled)
+                : button(t('cloud.bind'), 'hub-bind', 'xw-btn xw-btn--green', disabled)}
+            </div>
+          </div>
+        </section>
+        <section class="xw-section" id="sharing">
+          <div class="xw-section-head"><h2>${escapeHtml(t('web.navSharing'))}</h2><p>${escapeHtml(t('cloud.hubBody'))}</p></div>
+          ${sharingHtml}
+        </section>
+        <div class="xw-grid">
+          <section class="xw-section" id="playtime">
+            <div class="xw-section-head"><h2>${escapeHtml(t('cloud.playtimeTitle'))}</h2><p>${escapeHtml(t('web.cloudPlaytimeNote'))}</p></div>
+            <div class="xw-stat"><span>${escapeHtml(t('cloud.cloudTotal'))}</span><strong>${escapeHtml(duration(playtime.totalSeconds))}</strong></div>
             ${games ? `<ul class="xw-game-list">${games}</ul>` : `<p class="xw-empty">${escapeHtml(t('cloud.noPlaytime'))}</p>`}
             <p class="xw-note">${escapeHtml(t('web.localPlaytimeNote'))}</p>
           </section>
-          <section class="xw-card" id="backups">
-            <div class="xw-card-heading"><div><p class="xw-card-kicker">${escapeHtml(t('web.navBackups'))}</p><h2>${escapeHtml(t('cloud.backupTitle'))}</h2><p>${escapeHtml(t('web.backupWebNote'))}</p></div></div>
+          <section class="xw-section" id="backups">
+            <div class="xw-section-head"><h2>${escapeHtml(t('cloud.backupTitle'))}</h2><p>${escapeHtml(t('web.backupWebNote'))}</p></div>
             ${backupsHtml}
           </section>
-          <section class="xw-card xw-danger-panel" id="danger">
-            <div class="xw-card-heading"><div><p class="xw-card-kicker">${escapeHtml(t('cloud.accountTitle'))}</p><h2>${escapeHtml(t('cloud.accountHint'))}</h2><p>${escapeHtml(t('cloud.deleteAccountBody'))}</p></div></div>
-            ${button(t('cloud.deleteAccount'), 'delete-account', 'xw-btn xw-btn--danger xw-btn--small', disabled)}
-          </section>
         </div>
-      </div>`;
+        <section class="xw-section xw-danger-section" id="danger">
+          <div class="xw-section-head"><h2>${escapeHtml(t('cloud.accountTitle'))}</h2><p>${escapeHtml(t('cloud.deleteAccountBody'))}</p></div>
+          ${button(t('cloud.deleteAccount'), 'delete-account', 'xw-btn xw-btn--danger', disabled)}
+        </section>
+      </div>
+    </div>`;
   }
 
   function render() {
     if (!state.session) {
       content.innerHTML = state.flow && state.flow.type === 'microsoft'
-        ? `<section class="xw-card xw-signin-card"><div class="xw-signin-mark">${SYTRONIC_LOGO}</div><p class="xw-kicker">${escapeHtml(t('web.eyebrow'))}</p><h1>${escapeHtml(t('cloud.signInTitle'))}</h1><p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>${flowBox(state.flow)}<p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p></section>`
+        ? `<div class="xw-console xw-console--signin"><header class="xw-topbar"><span class="xw-wordmark">SYTRONIC <span>RUNNER</span></span><span class="xw-topbar-caption">ACCOUNT</span></header><div class="xw-signin"><div class="xw-signin-mark">${SYTRONIC_LOGO}</div><h1>${escapeHtml(t('cloud.signInTitle'))}</h1><p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>${flowBox(state.flow)}<p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p></div></div>`
         : renderSignedOut();
       return;
     }
