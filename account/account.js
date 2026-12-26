@@ -1,12 +1,13 @@
 (() => {
   const API_BASE = 'https://sytronic-cloud.sytronichub.com';
   const STORAGE_KEY = 'sytronic-runner-web-session-v1';
+  const MICROSOFT_OAUTH_KEY = 'sytronic-runner-web-microsoft-oauth-v1';
+  const FLASH_KEY = 'sytronic-runner-web-flash-v1';
   const root = document.getElementById('accountRoot');
   const content = document.getElementById('accountContent');
   const notice = document.getElementById('accountNotice');
   const messages = JSON.parse(document.getElementById('account-i18n').textContent);
   let noticeTimer = 0;
-  let microsoftTimer = 0;
   let hubTimer = 0;
 
   const state = {
@@ -43,6 +44,22 @@
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
       .replaceAll("'", '&#39;');
+  }
+
+  function randomBase64Url(bytes = 32) {
+    const data = new Uint8Array(bytes);
+    crypto.getRandomValues(data);
+    let binary = '';
+    for (const byte of data) binary += String.fromCharCode(byte);
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  }
+
+  async function sha256Base64Url(value) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    const bytes = new Uint8Array(digest);
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
   }
 
   function loadSession() {
@@ -165,22 +182,7 @@
   }
 
   function flowBox(flow) {
-    if (!flow) return '';
-    if (flow.type === 'microsoft') {
-      const title = flow.mode === 'link' ? t('cloud.microsoftBindPromptTitle') : t('cloud.signIn');
-      return `<div class="xw-flow" role="status">
-        <p class="xw-flow-eyebrow">${escapeHtml(title)}</p>
-        <p>${escapeHtml(t('minecraft.loginBody'))}</p>
-        <div class="xw-code-row">
-          <code class="xw-code">${escapeHtml(flow.userCode)}</code>
-          <button type="button" class="xw-btn xw-btn--secondary" data-action="copy-code">${escapeHtml(t('minecraft.copyCode'))}</button>
-        </div>
-        <div class="xw-flow-actions">
-          <a class="xw-btn xw-btn--green" href="${escapeHtml(flow.verificationUri)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('minecraft.openLoginPage'))}</a>
-          <button type="button" class="xw-btn xw-btn--ghost" data-action="cancel-flow">${escapeHtml(t('web.flowCancel'))}</button>
-        </div>
-      </div>`;
-    }
+    if (!flow || flow.type !== 'hub') return '';
     const title = flow.mode === 'login' ? t('cloud.hubWaitingLogin') : t('cloud.hubWaitingLink');
     return `<div class="xw-flow" role="status">
       <p class="xw-flow-eyebrow">${escapeHtml(title)}</p>
@@ -353,9 +355,7 @@
 
   function render() {
     if (!state.session) {
-      content.innerHTML = state.flow && state.flow.type === 'microsoft'
-        ? `<div class="xw-console xw-console--signin"><div class="xw-signin"><div class="xw-signin-mark">${SYTRONIC_LOGO}</div><h1>${escapeHtml(t('cloud.signInTitle'))}</h1><p class="xw-lead">${escapeHtml(t('cloud.signInBody'))}</p>${flowBox(state.flow)}<p class="xw-footnote">${escapeHtml(t('cloud.accountHint'))}</p></div></div>`
-        : renderSignedOut();
+      content.innerHTML = renderSignedOut();
       return;
     }
     content.innerHTML = state.overview ? renderSignedIn() : renderLoading();
@@ -402,7 +402,6 @@
   }
 
   function clearFlowTimers() {
-    window.clearTimeout(microsoftTimer);
     window.clearTimeout(hubTimer);
   }
 
@@ -419,73 +418,111 @@
     render();
   }
 
-  function scheduleMicrosoftPoll() {
-    window.clearTimeout(microsoftTimer);
-    if (!state.flow || state.flow.type !== 'microsoft') return;
-    microsoftTimer = window.setTimeout(() => void pollMicrosoftFlow(), Math.max(1, Number(state.flow.interval) || 5) * 1000);
-  }
-
   async function startMicrosoftFlow(mode) {
     if (state.flow || state.busy) return;
     if (mode === 'link' && !state.overview?.hub?.linked) {
       showNotice(t('cloud.microsoftLinkNeedsHub'), 'error');
       return;
     }
-    const flow = { type: 'microsoft', mode, userCode: '', verificationUri: '', interval: 5 };
-    state.flow = flow;
+    state.busy = 'microsoft-oauth';
     render();
     try {
-      const started = await api('/api/web/auth/microsoft/start', {
-        method: 'POST', body: { mode }, auth: mode === 'link',
-      });
-      if (state.flow !== flow) return;
-      flow.userCode = started.userCode;
-      flow.verificationUri = started.verificationUri;
-      flow.deviceCode = started.deviceCode;
-      flow.interval = Math.max(1, Number(started.interval) || 5);
-      render();
-      scheduleMicrosoftPoll();
+      const config = await api('/api/web/auth/microsoft/config', { auth: false });
+      if (!config?.clientId || !config?.redirectUri) throw new ApiError(0, t('web.actionFailed'));
+      const codeVerifier = randomBase64Url(48);
+      const codeChallenge = await sha256Base64Url(codeVerifier);
+      const oauthState = `runnerweb.${randomBase64Url(24)}`;
+      const tenant = String(config.tenant || 'common');
+      const authorizeUrl = `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/authorize?${new URLSearchParams({
+        client_id: config.clientId,
+        response_type: 'code',
+        redirect_uri: config.redirectUri,
+        response_mode: 'query',
+        scope: config.scope || 'openid profile email',
+        state: oauthState,
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+        prompt: 'select_account',
+      }).toString()}`;
+      sessionStorage.setItem(MICROSOFT_OAUTH_KEY, JSON.stringify({
+        state: oauthState,
+        verifier: codeVerifier,
+        mode,
+        returnPath: location.pathname || '/account/',
+      }));
+      window.location.assign(authorizeUrl);
     } catch (error) {
-      if (state.flow !== flow) return;
-      state.flow = null;
+      state.busy = '';
       reportError(error);
       render();
     }
   }
 
-  async function pollMicrosoftFlow() {
-    const flow = state.flow;
-    if (!flow || flow.type !== 'microsoft') return;
+  function cleanOAuthCallbackUrl() {
     try {
-      const result = await api('/api/web/auth/microsoft/poll', {
-        method: 'POST', body: { deviceCode: flow.deviceCode, mode: flow.mode }, auth: flow.mode === 'link',
+      window.history.replaceState(null, '', location.pathname);
+    } catch {
+      /* ignore history restrictions */
+    }
+  }
+
+  function allowedAccountReturnPath(value) {
+    return /^\/(?:(?:zh-CN|zh-TW|ja|ko)\/)?account\/$/.test(String(value || ''));
+  }
+
+  async function handleMicrosoftCallback() {
+    const params = new URLSearchParams(location.search);
+    const code = params.get('code');
+    const returnedState = params.get('state');
+    const oauthError = params.get('error');
+    if (!code && !returnedState && !oauthError) return false;
+    let pending = null;
+    try {
+      pending = JSON.parse(sessionStorage.getItem(MICROSOFT_OAUTH_KEY) || 'null');
+    } catch {
+      pending = null;
+    }
+    if (!pending || !returnedState || pending.state !== returnedState) {
+      cleanOAuthCallbackUrl();
+      try {
+        sessionStorage.removeItem(MICROSOFT_OAUTH_KEY);
+      } catch {
+        /* ignore storage access errors */
+      }
+      showNotice(t('web.microsoftOAuthFailed'), 'error');
+      return false;
+    }
+    if (oauthError || !code) {
+      cleanOAuthCallbackUrl();
+      sessionStorage.removeItem(MICROSOFT_OAUTH_KEY);
+      showNotice(oauthError === 'access_denied' ? t('minecraft.declined') : t('web.microsoftOAuthFailed'), 'error');
+      return false;
+    }
+    try {
+      const result = await api('/api/web/auth/microsoft/exchange', {
+        method: 'POST',
+        body: { code, codeVerifier: pending.verifier, mode: pending.mode },
+        auth: pending.mode === 'link',
       });
-      if (state.flow !== flow) return;
-      if (result.status === 'pending' || result.status === 'slow_down') {
-        if (result.status === 'slow_down') flow.interval = Math.max(5, flow.interval + 2);
-        scheduleMicrosoftPoll();
-        return;
-      }
-      window.clearTimeout(microsoftTimer);
-      if (result.status === 'success') {
-        state.flow = null;
-        if (flow.mode === 'login') {
-          adoptSession(result);
-          showNotice(t('cloud.signInSuccess'), 'success');
-        } else {
-          showNotice(t('cloud.microsoftBindSuccess'), 'success');
-        }
-        await loadOverview();
-        return;
-      }
-      state.flow = null;
-      showNotice(t(result.status === 'expired' ? 'minecraft.codeExpired' : 'minecraft.declined'), 'error');
-      render();
+      if (pending.mode === 'login') adoptSession(result);
+      sessionStorage.removeItem(MICROSOFT_OAUTH_KEY);
+      sessionStorage.setItem(FLASH_KEY, JSON.stringify({
+        key: pending.mode === 'login' ? 'cloud.signInSuccess' : 'cloud.microsoftBindSuccess',
+        tone: 'success',
+      }));
+      const returnPath = allowedAccountReturnPath(pending.returnPath) ? pending.returnPath : '/account/';
+      window.location.replace(returnPath);
+      return true;
     } catch (error) {
-      if (state.flow !== flow) return;
-      state.flow = null;
+      try {
+        sessionStorage.removeItem(MICROSOFT_OAUTH_KEY);
+      } catch {
+        /* ignore storage access errors */
+      }
+      cleanOAuthCallbackUrl();
       reportError(error);
       render();
+      return true;
     }
   }
 
@@ -716,16 +753,6 @@
     }
   }
 
-  async function copyCode() {
-    if (!state.flow?.userCode) return;
-    try {
-      await navigator.clipboard.writeText(state.flow.userCode);
-      showNotice(t('minecraft.codeCopied'), 'success');
-    } catch {
-      showNotice(t('web.actionFailed'), 'error');
-    }
-  }
-
   content.addEventListener('click', (event) => {
     const target = event.target.closest('[data-action]');
     if (!target || target.disabled) return;
@@ -747,13 +774,27 @@
     else if (action === 'share-status') void toggleSharing('status');
     else if (action === 'refresh') void refresh();
     else if (action === 'signout') void signOut();
-    else if (action === 'copy-code') void copyCode();
     else if (action === 'cancel-flow') cancelFlow();
     else if (action === 'backup-download') void downloadBackup(target.dataset.id || '');
     else if (action === 'backup-delete') void deleteBackup(target.dataset.id || '');
     else if (action === 'delete-account') void deleteAccount();
   });
 
-  render();
-  if (state.session) void loadOverview();
+  async function boot() {
+    if (await handleMicrosoftCallback()) return;
+    try {
+      const rawFlash = sessionStorage.getItem(FLASH_KEY);
+      if (rawFlash) {
+        sessionStorage.removeItem(FLASH_KEY);
+        const flash = JSON.parse(rawFlash);
+        if (flash?.key) showNotice(t(flash.key), flash.tone === 'success' ? 'success' : 'error');
+      }
+    } catch {
+      /* ignore malformed or unavailable flash state */
+    }
+    render();
+    if (state.session) void loadOverview();
+  }
+
+  void boot();
 })();
