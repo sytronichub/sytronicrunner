@@ -157,6 +157,7 @@ function resultFromRelease(release, currentVersion, { allowLocalDownload = false
     sha256,
     installable: Boolean(downloadUrl && sha256),
     publishedAt: release.published_at || null,
+    releaseNotes: String(release.body || '').trim(),
     available: compareVersions(latest, currentVersion) > 0,
   };
 }

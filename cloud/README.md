@@ -73,6 +73,8 @@ to `https://account.sytronichub.com`; `SYTRONIC_HUB_REDIRECT_URI` is already in
 | --- | --- | --- |
 | GET | `/api/health` | readiness check |
 | POST | `/api/auth/microsoft` | verify a Microsoft ID token and issue an app session |
+| POST | `/api/web/auth/microsoft/start` | start a Microsoft device-code sign-in/link for the browser console |
+| POST | `/api/web/auth/microsoft/poll` | exchange a completed device code for a browser session or linked Microsoft identity |
 | POST | `/api/auth/logout` | revoke the current session |
 | GET | `/api/me` | current user, aggregate playtime and backup metadata |
 | POST | `/api/play-sessions` | idempotent upload of completed play sessions |
@@ -91,3 +93,9 @@ Backups are limited to 2 MB of JSON and 200 profiles. Only the authenticated
 user can read or delete their own data. The profile bridge additionally requires
 `Authorization: Bearer <SYTRONIC_HUB_PROFILE_SECRET>`. Current-game status expires
 after three minutes without a heartbeat.
+
+The browser account console at `https://runner.sytronichub.com/account/` uses
+the same authenticated API. CORS is allowed only for origins listed in the
+optional comma-separated `SYTRONIC_WEB_ORIGINS` Worker variable (default:
+`https://runner.sytronichub.com`). Browser sessions are stored in that browser's
+`localStorage` and can be revoked with `/api/auth/logout`.

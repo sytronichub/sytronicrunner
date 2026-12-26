@@ -428,3 +428,102 @@ test('Microsoft identity binding is shared between Sytronic Account and Runner C
   assert.equal((await released.json()).changed, true);
   assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(pushId).subject, 'hub:1000');
 });
+
+test('Runner web console can sign in through Microsoft with CORS enabled', async () => {
+  const { db, DB } = makeD1();
+  const env = { DB, SESSION_DAYS: '30', MICROSOFT_CLIENT_ID: 'client-web' };
+  const origin = 'https://runner.sytronichub.com';
+  const preflight = await worker.fetch(new Request('https://cloud.test/api/me', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: origin,
+      'Access-Control-Request-Method': 'DELETE',
+      'Access-Control-Request-Headers': 'authorization, content-type',
+    },
+  }), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+  assert.match(preflight.headers.get('access-control-allow-methods'), /DELETE/);
+  assert.match(preflight.headers.get('access-control-allow-headers'), /Authorization/i);
+
+  const unauthorized = await worker.fetch(new Request('https://cloud.test/api/me', {
+    headers: { Origin: origin },
+  }), env);
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.headers.get('access-control-allow-origin'), origin);
+  const untrusted = await worker.fetch(new Request('https://cloud.test/api/health', {
+    headers: { Origin: 'https://evil.example' },
+  }), env);
+  assert.equal(untrusted.headers.get('access-control-allow-origin'), null);
+
+  const originalFetch = globalThis.fetch;
+  let tokenPolls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith('/oauth2/v2.0/devicecode')) {
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get('client_id'), 'client-web');
+      assert.equal(form.get('scope'), 'openid profile email User.Read');
+      return new Response(JSON.stringify({
+        device_code: 'device-web', user_code: 'WEB-CODE',
+        verification_uri: 'https://login.microsoft.com/device', interval: 5, expires_in: 900,
+      }), { status: 200 });
+    }
+    if (target.endsWith('/oauth2/v2.0/token')) {
+      tokenPolls += 1;
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get('client_id'), 'client-web');
+      assert.equal(form.get('device_code'), 'device-web');
+      return new Response(JSON.stringify({ error: 'authorization_pending' }), { status: 400 });
+    }
+    throw new Error(`Unexpected web Microsoft auth fetch: ${target}`);
+  };
+  try {
+    const startedResponse = await callWorker(env, '/api/web/auth/microsoft/start', {
+      method: 'POST', body: { mode: 'login' },
+    });
+    assert.equal(startedResponse.status, 200);
+    const started = await startedResponse.json();
+    assert.equal(started.userCode, 'WEB-CODE');
+    assert.equal(started.deviceCode, 'device-web');
+    assert.equal(started.verificationUri, 'https://login.microsoft.com/device');
+    const pendingResponse = await callWorker(env, '/api/web/auth/microsoft/poll', {
+      method: 'POST', body: { deviceCode: 'device-web', mode: 'login' },
+    });
+    assert.equal(pendingResponse.status, 200);
+    assert.equal((await pendingResponse.json()).status, 'pending');
+    assert.equal(tokenPolls, 1);
+    const linkWithoutSession = await callWorker(env, '/api/web/auth/microsoft/start', {
+      method: 'POST', body: { mode: 'link' },
+    });
+    assert.equal(linkWithoutSession.status, 401);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const login = await cloudInternals.finishWebMicrosoftAuth(
+    new Request('https://cloud.test/api/web/auth/microsoft/poll'),
+    env,
+    'login',
+    { tid: 'tenant-web', sub: 'subject-web', name: 'Web Ada', preferred_username: 'web@example.com' },
+  );
+  assert.equal(login.status, 'success');
+  assert.equal(login.signInMethod, 'microsoft');
+  assert.equal(login.microsoftLinked, true);
+  assert.equal(login.user.displayName, 'Web Ada');
+  assert.equal(typeof login.token, 'string');
+  assert.equal(login.hub.linked, false);
+  const saved = await (await callWorker(env, '/api/me', { token: login.token })).json();
+  assert.equal(saved.user.displayName, 'Web Ada');
+  assert.equal(saved.microsoftLinked, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users').get().count, 1);
+  await assert.rejects(
+    cloudInternals.finishWebMicrosoftAuth(
+      new Request('https://cloud.test/api/web/auth/microsoft/poll'),
+      env,
+      'link',
+      { tid: 'tenant-web', sub: 'subject-web', name: 'Web Ada' },
+    ),
+    /Sign in to Sytronic Cloud first/,
+  );
+});

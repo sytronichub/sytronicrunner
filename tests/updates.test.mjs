@@ -71,6 +71,7 @@ test('a newer GitHub release is reported with its release page and zip asset', a
   assert.equal(result.assetSize, 123456);
   assert.equal(result.sha256, 'b'.repeat(64));
   assert.equal(result.installable, true);
+  assert.equal(result.releaseNotes, `SHA-256: ${'b'.repeat(64)}`);
 });
 
 test('the current version and older releases are up to date', async () => {
@@ -130,6 +131,8 @@ test('a rate-limited GitHub API falls back to the public Releases Atom feed', as
   assert.equal(result.assetName, 'Sytronic-Runner-0.6.0-win-x64.zip');
   assert.equal(result.sha256, 'c'.repeat(64));
   assert.equal(result.installable, true, 'the Atom release notes carry the checksum needed for in-app install');
+  assert.match(result.releaseNotes, /Notes/);
+  assert.match(result.releaseNotes, /SHA-256:/);
 
   const parsed = parseAtomRelease(atom);
   assert.equal(parsed.tag_name, 'v0.6.0');

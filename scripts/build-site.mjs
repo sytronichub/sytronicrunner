@@ -7,6 +7,8 @@ import zhCN from './site-i18n/zh-CN.mjs';
 import zhTW from './site-i18n/zh-TW.mjs';
 import ja from './site-i18n/ja.mjs';
 import ko from './site-i18n/ko.mjs';
+import accountStrings from './site-i18n/account.mjs';
+import { messages as appMessages } from '../shared/i18n.js';
 import { libraryReplica, overviewReplica } from './site-replica.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,6 +35,7 @@ const pagePaths = {
   home: (code) => (code === 'en' ? '/' : `/${code}/`),
   privacy: (code) => (code === 'en' ? '/privacy/' : `/${code}/privacy/`),
   terms: (code) => (code === 'en' ? '/terms/' : `/${code}/terms/`),
+  account: (code) => (code === 'en' ? '/account/' : `/${code}/account/`),
 };
 
 const skipLabels = {
@@ -95,6 +98,7 @@ function header(locale, page) {
       <a href="${home}#features">${escapeHtml(c.nav.features)}</a>
       <a href="${home}#privacy">${escapeHtml(c.nav.privacy)}</a>
       <a href="${home}#download">${escapeHtml(c.nav.download)}</a>
+      <a href="${pagePaths.account(locale.code)}"${page === 'account' ? ' aria-current="page"' : ''}>${escapeHtml(accountStrings[locale.code]['web.nav'])}</a>
       <a href="${repoUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.nav.github)}</a>
     </nav>
     <div class="header-actions">
@@ -129,6 +133,7 @@ function footer(locale, page) {
         <ul class="footer-links">
           <li><a href="${home}#features">${escapeHtml(c.footer.features)}</a></li>
           <li><a href="${home}#download">${escapeHtml(c.footer.download)}</a></li>
+          <li><a href="${pagePaths.account(locale.code)}">${escapeHtml(accountStrings[locale.code]['web.nav'])}</a></li>
         </ul>
       </div>
       <div class="footer-col">
@@ -277,6 +282,7 @@ function documentHtml({ locale, page, title, description, bodyClass = '', body }
   <link rel="apple-touch-icon" href="/assets/icon.png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/replica.css">
+  ${page === 'account' ? '<link rel="stylesheet" href="/account/account.css">' : ''}
   ${page === 'home' ? '<link rel="preload" href="/assets/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>' : ''}
   <link rel="canonical" href="${canonical}">
   <link rel="sitemap" type="application/xml" href="/sitemap.xml">
@@ -294,6 +300,7 @@ ${body}
     ${footer(locale, page)}
   </div>
   <script src="/site.js" defer></script>
+  ${page === 'account' ? '<script type="module" src="/account/account.js"></script>' : ''}
 </body>
 </html>
 `;
@@ -453,6 +460,42 @@ function legalBody(locale, page) {
       </div>`;
 }
 
+const ACCOUNT_APP_KEYS = Object.keys(appMessages.en).filter(
+  (key) =>
+    key.startsWith('cloud.') ||
+    key.startsWith('minecraft.') ||
+    key === 'common.cancel' ||
+    key === 'common.close',
+);
+
+function accountDictionary(code) {
+  const app = appMessages[code] || appMessages.en;
+  const dictionary = {};
+  for (const key of ACCOUNT_APP_KEYS) dictionary[key] = app[key] ?? appMessages.en[key] ?? key;
+  return { ...dictionary, ...(accountStrings[code] || accountStrings.en) };
+}
+
+function accountBody(locale) {
+  const dictionary = accountDictionary(locale.code);
+  const app = appMessages[locale.code] || appMessages.en;
+  const extra = accountStrings[locale.code] || accountStrings.en;
+  const embedded = JSON.stringify(dictionary).replaceAll('<', '\\u003c');
+  return `      <div class="account-page">
+        <header class="account-page-head">
+          <p class="xw-kicker">${escapeHtml(extra['web.eyebrow'])}</p>
+          <h1>${escapeHtml(app['cloud.title'] || 'Account management')}</h1>
+          <p>${escapeHtml(app['cloud.subtitle'] || extra['web.metaDescription'])}</p>
+        </header>
+        <div id="accountNotice" class="xw-notice" role="status" aria-live="polite" hidden></div>
+        <div id="accountRoot">
+          <div id="accountContent">
+            <section class="xw-card xw-loading"><span class="xw-spinner" aria-hidden="true"></span><p>${escapeHtml(extra['web.loading'])}</p></section>
+          </div>
+        </div>
+        <script id="account-i18n" type="application/json">${embedded}</script>
+      </div>`;
+}
+
 function write(relative, content) {
   const dest = path.join(outDir, relative);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -506,12 +549,29 @@ async function main() {
         }),
       );
     }
+    const accountCopy = appMessages[locale.code] || appMessages.en;
+    const accountExtra = accountStrings[locale.code] || accountStrings.en;
+    write(
+      path.join(pagePaths.account(locale.code), 'index.html'),
+      documentHtml({
+        locale,
+        page: 'account',
+        title: `${accountCopy['cloud.title']} — Sytronic Runner`,
+        description: accountExtra['web.metaDescription'],
+        bodyClass: 'account-console',
+        body: accountBody(locale),
+      }),
+    );
   }
 
   fs.mkdirSync(path.join(outDir, 'assets'), { recursive: true });
   fs.copyFileSync(path.join(sourceDir, 'styles.css'), path.join(outDir, 'styles.css'));
   fs.copyFileSync(path.join(sourceDir, 'site.js'), path.join(outDir, 'site.js'));
   fs.copyFileSync(path.join(sourceDir, 'replica.css'), path.join(outDir, 'replica.css'));
+  fs.mkdirSync(path.join(outDir, 'account'), { recursive: true });
+  fs.copyFileSync(path.join(sourceDir, 'account.css'), path.join(outDir, 'account', 'account.css'));
+  fs.copyFileSync(path.join(sourceDir, 'account.js'), path.join(outDir, 'account', 'account.js'));
+  fs.copyFileSync(path.join(root, 'src', 'assets', 'sytronic-hub-logo.png'), path.join(outDir, 'assets', 'sytronic-account.png'));
   fs.mkdirSync(path.join(outDir, 'assets', 'fonts'), { recursive: true });
   const fontSource = path.join(root, 'node_modules', '@fontsource-variable', 'ibm-plex-sans', 'files');
   const monoSource = path.join(root, 'node_modules', '@fontsource', 'ibm-plex-mono', 'files');
@@ -528,13 +588,13 @@ async function main() {
   write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${siteOrigin}/sitemap.xml\n`);
 
   const sitemapEntries = [];
-  for (const page of ['home', 'privacy', 'terms']) {
+  for (const page of ['home', 'privacy', 'terms', 'account']) {
     const pageLinks = locales
       .map((locale) => `<xhtml:link rel="alternate" hreflang="${locale.htmlLang}" href="${siteOrigin}${pagePaths[page](locale.code)}"/>`)
       .join('') + `<xhtml:link rel="alternate" hreflang="x-default" href="${siteOrigin}${pagePaths[page]('en')}"/>`;
     for (const locale of locales) {
       sitemapEntries.push(
-        `<url><loc>${siteOrigin}${pagePaths[page](locale.code)}</loc>${pageLinks}<lastmod>${updated}</lastmod><changefreq>monthly</changefreq><priority>${page === 'home' ? '1.0' : '0.6'}</priority></url>`,
+        `<url><loc>${siteOrigin}${pagePaths[page](locale.code)}</loc>${pageLinks}<lastmod>${updated}</lastmod><changefreq>monthly</changefreq><priority>${page === 'home' ? '1.0' : page === 'account' ? '0.5' : '0.6'}</priority></url>`,
       );
     }
   }
@@ -547,6 +607,7 @@ async function main() {
     pagePaths.home(locale.code),
     pagePaths.privacy(locale.code),
     pagePaths.terms(locale.code),
+    pagePaths.account(locale.code),
   ]);
   console.log(`Built ${pages.length} localized pages at site/ (${locales.map((locale) => locale.code).join(', ')})`);
 }

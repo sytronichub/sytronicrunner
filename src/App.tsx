@@ -5,6 +5,7 @@ import { ClosePromptModal } from './components/ClosePromptModal';
 import { GameModal } from './components/GameModal';
 import { ModDetailDrawer } from './components/ModDetailDrawer';
 import { AddModsModal, ConfirmModal } from './components/SimpleModals';
+import { StartupUpdateModal } from './components/StartupUpdateModal';
 import { PageTopBar, Sidebar, TitleBar, Toasts } from './components/Chrome';
 import { Logo, Spinner } from './components/ui';
 import { cleanError } from './lib/errors';
@@ -14,7 +15,7 @@ import { MinecraftProfilePage } from './pages/MinecraftProfilePage';
 import { AccountPage } from './pages/AccountPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
-import type { Bootstrap, Mod, Page } from './types';
+import type { Bootstrap, Mod, Page, UpdateCheckResult } from './types';
 
 export default function App() {
   const [data, setData] = useState<Bootstrap | null>(null);
@@ -22,6 +23,8 @@ export default function App() {
   const [page, setPage] = useState<Page>('overview');
   const [modal, setModal] = useState<ModalState>(null);
   const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const [startupUpdate, setStartupUpdate] = useState<UpdateCheckResult | null>(null);
+  const startupUpdateChecked = useRef(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
 
@@ -62,6 +65,7 @@ export default function App() {
     ? effectiveLanguage(data.workspace.settings.language, data.runtime.systemLanguage)
     : normalizeLanguage(typeof navigator !== 'undefined' ? navigator.language : 'en');
   const locale = LOCALES[language];
+  const booted = Boolean(data);
 
   const t = useCallback(
     (key: string, params: Record<string, string | number> = {}) => translate(language, key, params),
@@ -71,6 +75,27 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
+
+  useEffect(() => {
+    if (!booted) return undefined;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled || startupUpdateChecked.current) return;
+      startupUpdateChecked.current = true;
+      window.sytronic
+        .checkForUpdates()
+        .then((result) => {
+          if (!cancelled && result.available) setStartupUpdate(result);
+        })
+        .catch(() => {
+          /* Startup update checks are best-effort and never block the app. */
+        });
+    }, 700);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [booted]);
 
   const refresh = useCallback(async () => {
     try {
@@ -233,6 +258,7 @@ export default function App() {
         {modal?.type === 'confirm' ? <ConfirmModal modal={modal} onClose={closeModal} /> : null}
         {detailMod ? <ModDetailDrawer modId={detailMod.id} onClose={closeModal} /> : null}
         {closePromptOpen ? <ClosePromptModal onClose={() => setClosePromptOpen(false)} /> : null}
+        {startupUpdate ? <StartupUpdateModal result={startupUpdate} onClose={() => setStartupUpdate(null)} /> : null}
 
         <Toasts items={toasts} onDismiss={dismissToast} />
       </div>

@@ -865,6 +865,106 @@ async function createBackup(request, env, user) {
   return json({ backup: { id, name, sizeBytes, sha256, createdAt } }, 201);
 }
 
+function microsoftTenant(env) {
+  return encodeURIComponent(String(env.SYTRONIC_MICROSOFT_TENANT || 'common').trim() || 'common');
+}
+
+async function startMicrosoftDeviceAuth(env) {
+  if (!env.MICROSOFT_CLIENT_ID) throw new HttpError(503, 'Microsoft sign-in is not configured.');
+  let response;
+  try {
+    response = await fetch(`https://login.microsoftonline.com/${microsoftTenant(env)}/oauth2/v2.0/devicecode`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'Sytronic-Runner-Web/1',
+      },
+      body: new URLSearchParams({
+        client_id: env.MICROSOFT_CLIENT_ID,
+        scope: 'openid profile email User.Read',
+      }).toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new HttpError(502, 'Could not reach Microsoft sign-in. Try again shortly.');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.device_code || !data.user_code) {
+    throw new HttpError(502, data.error_description || data.error || 'Microsoft sign-in could not be started.');
+  }
+  return {
+    deviceCode: String(data.device_code),
+    userCode: String(data.user_code),
+    verificationUri: String(data.verification_uri || 'https://login.microsoft.com/device'),
+    interval: Math.max(1, Number(data.interval) || 5),
+    expiresIn: Math.max(60, Number(data.expires_in) || 900),
+  };
+}
+
+async function pollMicrosoftDeviceAuth(env, deviceCode) {
+  if (!env.MICROSOFT_CLIENT_ID) throw new HttpError(503, 'Microsoft sign-in is not configured.');
+  let response;
+  try {
+    response = await fetch(`https://login.microsoftonline.com/${microsoftTenant(env)}/oauth2/v2.0/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'Sytronic-Runner-Web/1',
+      },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        client_id: env.MICROSOFT_CLIENT_ID,
+        device_code: deviceCode,
+      }).toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new HttpError(502, 'Could not reach Microsoft sign-in. Try again shortly.');
+  }
+  const data = await response.json().catch(() => ({}));
+  const error = String(data.error || '');
+  if (error === 'authorization_pending') return { status: 'pending' };
+  if (error === 'slow_down') return { status: 'slow_down' };
+  if (error === 'expired_token') return { status: 'expired' };
+  if (error === 'authorization_declined' || error === 'access_denied') return { status: 'declined' };
+  if (!response.ok || !data.id_token) {
+    throw new HttpError(502, data.error_description || error || 'Microsoft sign-in failed.');
+  }
+  let claims;
+  try {
+    claims = await verifyMicrosoftIdToken(data.id_token, env);
+  } catch (tokenError) {
+    if (tokenError instanceof HttpError && tokenError.status === 401) throw new HttpError(400, tokenError.message);
+    throw tokenError;
+  }
+  return { status: 'success', claims };
+}
+
+async function finishWebMicrosoftAuth(request, env, mode, claims) {
+  const subject = `${claims.tid}:${claims.sub}`;
+  const nowIso = new Date().toISOString();
+  if (mode === 'link') {
+    const { user } = await currentSession(request, env);
+    const updated = await linkMicrosoftToRunnerAccount(env, user, subject, nowIso);
+    return { status: 'success', ok: true, ...(await summary(env, updated)) };
+  }
+  const displayName = normalizeText(claims.name || claims.preferred_username || 'Sytronic user', 120) || 'Sytronic user';
+  const email = normalizeText(claims.email || claims.preferred_username || '', 254);
+  const user = await resolveMicrosoftCloudUser(env, subject, displayName, email, nowIso);
+  const session = await createCloudSession(env, user.id, 'microsoft');
+  return {
+    status: 'success',
+    token: session.token,
+    expiresAt: session.expiresAt,
+    user: userJson(user),
+    hub: await hubSummary(env, user.id),
+    signInMethod: 'microsoft',
+    microsoftLinked: microsoftLinkedFromSubject(user.subject),
+  };
+}
+
 async function handle(request, env) {
   if (!env.DB) throw new HttpError(500, 'Cloud database is not configured.');
   const url = new URL(request.url);
@@ -893,6 +993,21 @@ async function handle(request, env) {
       signInMethod: 'microsoft',
       microsoftLinked: microsoftLinkedFromSubject(user.subject),
     });
+  }
+  if (path === '/api/web/auth/microsoft/start') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    const body = await readJson(request, 1_024);
+    if (body.mode === 'link') await currentSession(request, env);
+    return json(await startMicrosoftDeviceAuth(env));
+  }
+  if (path === '/api/web/auth/microsoft/poll') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    const body = await readJson(request, 4_096);
+    const deviceCode = normalizeText(body.deviceCode, 300);
+    if (!deviceCode) throw new HttpError(400, 'Microsoft sign-in is missing its device code.');
+    const result = await pollMicrosoftDeviceAuth(env, deviceCode);
+    if (result.status !== 'success') return json(result);
+    return json(await finishWebMicrosoftAuth(request, env, body.mode, result.claims));
   }
   if (path === '/api/auth/logout') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
@@ -1099,15 +1214,53 @@ async function handle(request, env) {
   throw new HttpError(404, 'Not found.');
 }
 
+function allowedWebOrigin(request, env) {
+  const origin = request.headers.get('origin') || '';
+  if (!origin) return '';
+  const allowed = String(env?.SYTRONIC_WEB_ORIGINS || 'https://runner.sytronichub.com')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return allowed.includes(origin) ? origin : '';
+}
+
+function corsHeaders(origin) {
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+    'access-control-allow-headers': 'Authorization, Content-Type',
+    'access-control-max-age': '86400',
+    vary: 'Origin',
+  };
+}
+
+function withWebCors(response, origin) {
+  if (!origin) return response;
+  const headers = new Headers(response.headers);
+  headers.set('access-control-allow-origin', origin);
+  const vary = headers.get('vary');
+  headers.set('vary', vary ? `${vary}, Origin` : 'Origin');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export default {
   async fetch(request, env) {
-    try {
-      return await handle(request, env);
-    } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status);
-      console.error('sytronic-cloud error', error?.message || error);
-      return json({ error: 'Sytronic Cloud is temporarily unavailable. Try again shortly.' }, 500);
+    const origin = allowedWebOrigin(request, env);
+    if (request.method.toUpperCase() === 'OPTIONS' && origin) {
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
     }
+    let response;
+    try {
+      response = await handle(request, env);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        response = json({ error: error.message }, error.status);
+      } else {
+        console.error('sytronic-cloud error', error?.message || error);
+        response = json({ error: 'Sytronic Cloud is temporarily unavailable. Try again shortly.' }, 500);
+      }
+    }
+    return withWebCors(response, origin);
   },
 };
 
@@ -1125,4 +1278,5 @@ export const cloudInternals = {
   syncHubMicrosoftBinding,
   linkMicrosoftToRunnerAccount,
   unlinkMicrosoftFromRunnerAccount,
+  finishWebMicrosoftAuth,
 };

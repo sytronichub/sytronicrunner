@@ -21,5 +21,6 @@ SESSION_DAYS = "30"
 SYTRONIC_HUB_ORIGIN = "https://account.sytronichub.com"
 SYTRONIC_HUB_REDIRECT_URI = "https://sytronic-cloud.sytronichub.com/api/hub/oauth/callback"
 SYTRONIC_HUB_CLIENT_ID = "sytronic-runner-cloud"
+SYTRONIC_WEB_ORIGINS = "https://runner.sytronichub.com"
 # Store SYTRONIC_HUB_CLIENT_SECRET + SYTRONIC_HUB_PROFILE_SECRET with
 # `wrangler secret put` (production values are derived in Syhub settings).

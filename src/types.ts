@@ -105,6 +105,7 @@ export interface UpdateCheckResult {
   sha256: string | null;
   installable: boolean;
   publishedAt: string | null;
+  releaseNotes: string;
   available: boolean;
 }
 

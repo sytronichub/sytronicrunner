@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>document.documentElement.classList.add('js');</script>
+  <title>アカウント管理 — Sytronic Runner</title>
+  <meta name="description" content="Web から Sytronic Account を管理：アカウント連携、Hub 共有、プレイ時間、バックアップ。">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="Sytronic Runner contributors">
+  <meta name="application-name" content="Sytronic Runner">
+  <meta name="theme-color" content="#fbfbfd">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sytronic Runner">
+  <meta property="og:title" content="アカウント管理 — Sytronic Runner">
+  <meta property="og:description" content="Web から Sytronic Account を管理：アカウント連携、Hub 共有、プレイ時間、バックアップ。">
+  <meta property="og:url" content="https://runner.sytronichub.com/ja/account/">
+  <meta property="og:image" content="https://runner.sytronichub.com/assets/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="アカウント管理 — Sytronic Runner">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:locale:alternate" content="zh_TW">
+  <meta property="og:locale:alternate" content="ko_KR">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="アカウント管理 — Sytronic Runner">
+  <meta name="twitter:description" content="Web から Sytronic Account を管理：アカウント連携、Hub 共有、プレイ時間、バックアップ。">
+  <meta name="twitter:image" content="https://runner.sytronichub.com/assets/og-image.png">
+  <meta name="twitter:image:alt" content="アカウント管理 — Sytronic Runner">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="apple-touch-icon" href="/assets/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/replica.css">
+  <link rel="stylesheet" href="/account/account.css">
+  
+  <link rel="canonical" href="https://runner.sytronichub.com/ja/account/">
+  <link rel="sitemap" type="application/xml" href="/sitemap.xml">
+  <link rel="alternate" hreflang="en" href="https://runner.sytronichub.com/account/">
+  <link rel="alternate" hreflang="zh-CN" href="https://runner.sytronichub.com/zh-CN/account/">
+  <link rel="alternate" hreflang="zh-TW" href="https://runner.sytronichub.com/zh-TW/account/">
+  <link rel="alternate" hreflang="ja" href="https://runner.sytronichub.com/ja/account/">
+  <link rel="alternate" hreflang="ko" href="https://runner.sytronichub.com/ko/account/">
+  <link rel="alternate" hreflang="x-default" href="https://runner.sytronichub.com/account/">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://runner.sytronichub.com/#organization","name":"Sytronic Runner contributors","url":"https://github.com/sytronichub/sytronicrunner","logo":{"@type":"ImageObject","url":"https://runner.sytronichub.com/assets/icon.png","width":512,"height":512},"sameAs":["https://github.com/sytronichub/sytronicrunner","https://github.com/sytronichub"]},{"@type":"WebSite","@id":"https://runner.sytronichub.com/#website","name":"Sytronic Runner","url":"https://runner.sytronichub.com","inLanguage":["en","zh-CN","zh-TW","ja","ko"],"publisher":{"@id":"https://runner.sytronichub.com/#organization"}},{"@type":"SoftwareApplication","@id":"https://runner.sytronichub.com/#software","name":"Sytronic Runner","description":"Sytronic Runner は、Windows 向けの静かでローカルファーストなゲームランチャーです。プロファイル、プロファイルごとの Mod ライブラリ、Minecraft、Mod パック、クリーンな起動を、ひとつの洗練されたデスクトップアプリにまとめました。","url":"https://runner.sytronichub.com/","downloadUrl":"https://github.com/sytronichub/sytronicrunner/releases/latest","image":"https://runner.sytronichub.com/assets/og-image.png","applicationCategory":"GameApplication","applicationSubCategory":"Game launcher","operatingSystem":"Windows 10, Windows 11 (x64)","softwareVersion":"0.6.19","license":"https://github.com/sytronichub/sytronicrunner/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://runner.sytronichub.com/#organization"}},{"@type":"WebPage","@id":"https://runner.sytronichub.com/ja/account/#webpage","url":"https://runner.sytronichub.com/ja/account/","name":"アカウント管理 — Sytronic Runner","description":"Web から Sytronic Account を管理：アカウント連携、Hub 共有、プレイ時間、バックアップ。","inLanguage":"ja","isPartOf":{"@id":"https://runner.sytronichub.com/#website"},"about":{"@id":"https://runner.sytronichub.com/#software"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://runner.sytronichub.com/assets/og-image.png","width":1200,"height":630},"dateModified":"2026-12-25","publisher":{"@id":"https://runner.sytronichub.com/#organization"}}]}</script>
+</head>
+<body data-page="account" data-lang="ja" class="account-console">
+  <a class="skip-link" href="#main">本文へスキップ</a>
+  <div class="site-shell">
+    <header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/ja/" aria-label="Sytronic Runner">
+      <img src="/assets/icon.png" width="25" height="25" alt="">
+      <span>Sytronic Runner</span>
+    </a>
+    <nav class="primary-nav" aria-label="メインナビゲーション">
+      <a href="/ja/#features">機能</a>
+      <a href="/ja/#privacy">プライバシー</a>
+      <a href="/ja/#download">ダウンロード</a>
+      <a href="/ja/account/" aria-current="page">アカウント</a>
+      <a href="https://github.com/sytronichub/sytronicrunner" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </nav>
+    <div class="header-actions">
+      <details class="lang-menu">
+  <summary aria-label="言語">日本語</summary>
+  <div class="lang-menu__panel" role="menu"><a href="/account/" lang="en" hreflang="en">English</a><a href="/zh-CN/account/" lang="zh-CN" hreflang="zh-CN">简体中文</a><a href="/zh-TW/account/" lang="zh-TW" hreflang="zh-TW">繁體中文</a><a href="/ja/account/" lang="ja" hreflang="ja" aria-current="page">日本語</a><a href="/ko/account/" lang="ko" hreflang="ko">한국어</a></div>
+</details>
+      <a class="header-download button button--primary button--small" href="/ja/#download">ダウンロード</a>
+    </div>
+  </div>
+</header>
+    <main id="main">
+      <div class="account-page">
+        <header class="account-page-head">
+          <p class="xw-kicker">Sytronic Runner Web</p>
+          <h1>アカウント管理</h1>
+          <p>Sytronic Account、連携サービス、プレイ時間、バックアップを管理します。クラウド機能はすべて任意です。</p>
+        </header>
+        <div id="accountNotice" class="xw-notice" role="status" aria-live="polite" hidden></div>
+        <div id="accountRoot">
+          <div id="accountContent">
+            <section class="xw-card xw-loading"><span class="xw-spinner" aria-hidden="true"></span><p>アカウントを読み込み中…</p></section>
+          </div>
+        </div>
+        <script id="account-i18n" type="application/json">{"cloud.bindingNotConnected":"未連携","cloud.bindingConnected":"連携済み","cloud.bindingHint":"この Sytronic Account のサインイン方法と連携済みアカウントです。","cloud.bindingTitle":"アカウント連携","cloud.loginMethodHub":"Sytronic Account でサインイン","cloud.loginMethodMicrosoft":"Microsoft でサインイン","cloud.accountCaption":"Sytronic Account","cloud.hubTitle":"Sytronic Account","cloud.hubBody":"Sytronic Account を連携すると、合計プレイ時間と現在プレイ中のゲームを Hub プロフィールで任意に公開できます。ゲーム記録は引き続き Sytronic Cloud に保存されます。","cloud.hubSignIn":"Sytronic Account でサインイン","cloud.hubSigningIn":"Sytronic Account を開いています…","cloud.hubConnect":"Sytronic Account を連携","cloud.hubConnecting":"Sytronic Account を開いています…","cloud.hubWaitingLogin":"Sytronic Account のサインインを待っています…","cloud.hubWaitingLink":"Sytronic Account の許可を待っています…","cloud.hubWaitingBody":"ブラウザーでサインインまたは許可を完了したら、このページに戻ってください。自動的に更新されます。","cloud.hubFlowExpired":"Sytronic Account のリクエストが期限切れになりました。もう一度お試しください。","cloud.hubLoginSuccess":"Sytronic Account でサインインしました","cloud.hubLinkSuccess":"Sytronic Account を連携しました","cloud.hubSharePlaytime":"Hub プロフィールに合計プレイ時間を表示","cloud.hubSharePlaytimeHint":"Sytronic Cloud で完了したセッションの合計プレイ時間のみを共有します。","cloud.hubShareStatus":"Hub プロフィールにプレイ中のゲームを表示","cloud.hubShareStatusHint":"セッションが有効な間だけゲーム名を共有し、プレイを終えると自動的に非表示になります。","cloud.hubStorageNote":"Hub には選択した概要のみが表示されます。ゲーム記録とバックアップは Sytronic Cloud に保存されたままです。","cloud.hubUnlink":"Sytronic Account の連携を解除","cloud.hubUnlinkConfirm":"Sytronic Account の連携を解除しますか？Hub プロフィールには共有したゲーム概要が表示されなくなります。プレイ時間とバックアップは Sytronic Cloud に残ります。","cloud.hubUnlinked":"Sytronic Account の連携を解除しました","cloud.hubUnlinkFailed":"Sytronic Account の連携を解除できませんでした","cloud.hubUpdateFailed":"Sytronic Hub の共有設定を更新できませんでした","cloud.title":"アカウント管理","cloud.subtitle":"Sytronic Account、連携サービス、プレイ時間、バックアップを管理します。クラウド機能はすべて任意です。","cloud.signInTitle":"Sytronic Account にサインイン","cloud.signInBody":"この任意のアカウントは Microsoft または Sytronic Account でサインインできます。完了したプレイ時間を同期し、テキスト設定のバックアップを Sytronic Cloud に保存します。ローカルのプレイ記録はオフラインでキューに入り、サインイン時にアップロードされます。","cloud.bind":"連携","cloud.unbind":"連携解除","cloud.microsoftBindPromptTitle":"Microsoft アカウントを Sytronic Runner に連携","cloud.microsoftBindSuccess":"Microsoft アカウントを連携しました","cloud.microsoftBindFailed":"Microsoft アカウントを連携できませんでした","cloud.microsoftUnbindSuccess":"Microsoft アカウントの連携を解除しました","cloud.microsoftUnbindFailed":"Microsoft アカウントの連携を解除できませんでした","cloud.microsoftUnbindConfirm":"この Microsoft アカウントを Sytronic Account と Runner から連携解除しますか？解除後は Sytronic Account でサインインする必要があります。","cloud.microsoftLinkNeedsHub":"Microsoft アカウントを連携する前に Sytronic Account を連携してください。","cloud.signIn":"Microsoft でサインイン","cloud.signingIn":"Microsoft サインインを開始しています…","cloud.signInSuccess":"Sytronic Account にサインインしました","cloud.signOut":"サインアウト","cloud.signOutConfirm":"この PC で Sytronic Cloud からサインアウトしますか？ローカルのプレイ時間とゲームプロファイルは残ります。","cloud.accountTitle":"アカウントとデータ","cloud.accountHint":"Sytronic Account は Minecraft アカウントとは別です。任意のプレイ時間同期とテキスト設定のバックアップにのみ使用します。","cloud.refresh":"今すぐ同期","cloud.refreshing":"同期中…","cloud.playtimeTitle":"プレイ時間","cloud.playtimeLocalHint":"サインインしていなくても、プレイセッションはこの PC に記録されます。","cloud.playtimeCloudHint":"完了したセッションはローカルでキューに入り、サインイン時にアップロードされます。バックグラウンドのポーリングは行いません。","cloud.currentlyPlaying":"プレイ中","cloud.sessionDuration":"今回: {minutes} 分","cloud.sessionJustStarted":"今回: 開始したばかり","cloud.totalDuration":"{hours} 時間 {minutes} 分","cloud.localTotal":"ローカル合計","cloud.cloudTotal":"クラウド合計","cloud.noActive":"現在実行中のゲームはありません。","cloud.noPlaytime":"完了したプレイ記録はまだありません。ゲームを起動すると、セッションがここに表示されます。","cloud.byGame":"ゲーム別","cloud.pendingUploads":"アップロード待ちのセッション {count} 件","cloud.backupTitle":"テキスト設定のバックアップ","cloud.backupBody":"ゲームプロファイルとアプリ設定を Sytronic Cloud に保存します。保存するのはテキスト設定のみで、MOD ファイル、セーブ、アイコン、アカウントトークン、資格情報は含みません。","cloud.backupButton":"今すぐバックアップ","cloud.backingUp":"バックアップ中…","cloud.backupCreated":"バックアップを作成しました","cloud.backupCreatedDetail":"{name} を Sytronic Cloud に保存しました。","cloud.backupFailed":"バックアップを作成できませんでした","cloud.backupEmpty":"バックアップはまだありません。作成すると、この PC または別の PC でゲームプロファイルと設定を復元できます。","cloud.backupRestore":"復元","cloud.backupDelete":"削除","cloud.backupRestoreTitle":"このテキスト設定のバックアップを復元しますか？","cloud.backupRestoreBody":"現在のゲームプロファイルとアプリ設定をバックアップで置き換えます。ローカルの MOD ファイル、セーブ、アカウントは変更されません。実行中のゲームは先に閉じてください。","cloud.backupRestoreConfirm":"設定を復元","cloud.backupRestored":"設定を復元しました","cloud.backupRestoredDetail":"ゲームプロファイルを {count} 件復元しました。","cloud.backupRestoreFailed":"バックアップを復元できませんでした","cloud.backupDeleteTitle":"このクラウドバックアップを削除しますか？","cloud.backupDeleteBody":"バックアップは Sytronic Cloud から削除されます。この操作は元に戻せません。","cloud.backupDeleteConfirm":"バックアップを削除","cloud.backupDeleted":"バックアップを削除しました","cloud.backupDeleteFailed":"バックアップを削除できませんでした","cloud.deleteAccount":"クラウドアカウントのデータを削除","cloud.deleteAccountTitle":"Sytronic Cloud アカウントのデータを削除しますか？","cloud.deleteAccountBody":"クラウドのユーザー、同期済みのプレイセッション、すべてのクラウドバックアップを完全に削除します。ローカルのゲームプロファイル、ローカルのプレイ記録、ローカルファイルは削除されません。Microsoft アカウントには影響しません。","cloud.deleteAccountConfirm":"クラウドデータを削除","cloud.deleteAccountDone":"クラウドデータを削除しました","cloud.deleteAccountFailed":"クラウドアカウントのデータを削除できませんでした","minecraft.copyCode":"コードをコピー","minecraft.codeCopied":"コピーしました","minecraft.modBaseDownloaderTitle":"このインストール済みバージョン用の MOD ベースをダウンロード","minecraft.downloadModBase":"MOD ベースをダウンロード","minecraft.installingModBase":"MOD ベースをインストール中…","minecraft.modBaseDownloaderHelp":"選択中のインストール済みバニラ基底を使い、対応する公式インストーラーを起動します。既存ファイルは再利用されます。","minecraft.modBaseInstalled":"MOD ベースをインストールしました","minecraft.modBaseInstalledDetail":"{version} をインストールして選択しました。","minecraft.modBaseInstallFailed":"MOD ベースをインストールできませんでした","minecraft.removeAccountConfirmTitle":"保存済みアカウント {name} を削除しますか？","minecraft.removeAccountConfirmBody":"この端末から保存済みアカウントとトークンを削除します。後で再ログインできます。","minecraft.signOutConfirm":"現在の Microsoft アカウントからサインアウトし、保存済みトークンをこの端末から削除しますか？","minecraft.openLogs":"ログフォルダーを開く","minecraft.crashDetected":"前回の起動でゲームがクラッシュしました","minecraft.crashUnknown":"Minecraft のクラッシュレポートが作成されました。","minecraft.openCrashReport":"クラッシュレポートを開く","minecraft.repairVersion":"ベースファイルを修復","minecraft.repairingVersion":"修復中…","minecraft.repairComplete":"修復完了","minecraft.repairCompleteDetail":"{version} の Minecraft ベースファイルを検証して修復しました。","minecraft.repairFailed":"修復に失敗しました","minecraft.deleteVersion":"バージョンを削除","minecraft.deleteVersionConfirm":"インストール済みの Minecraft {version} を削除しますか？バージョンのフォルダーのみ削除され、共有ライブラリとアセットは残ります。","minecraft.versionDeleted":"Minecraft バージョンを削除しました","minecraft.deleteVersionFailed":"Minecraft バージョンを削除できませんでした","minecraft.deleteVersionSaveFirst":"先に別のバージョンでこのプロフィールを保存してから、このバージョンを削除してください。","minecraft.loaderForgeOptiFine":"Forge + OptiFine（Forge MOD モード）","minecraft.addMicrosoft":"Microsoft アカウントを追加","minecraft.loaderOptiFine":"OptiFine（公式インストーラー）","minecraft.loaderLiteLoader":"LiteLoader（1.12.2 と対応する旧バージョン）","minecraft.downloadPause":"一時停止","minecraft.downloadResume":"再開","minecraft.downloadPaused":"ダウンロードを一時停止しました。完了したファイルは保持されます。「再開」を押してください。","minecraft.authlibBody":"サードパーティアカウントは authlib-injector 対応の Yggdrasil 認証サーバーでログインします。起動時に authlib-injector を自動でダウンロードします。複数のオフラインおよびサードパーティアカウントを保存できます。","minecraft.accountsLabel":"保存済みの Minecraft アカウント","minecraft.noSavedAccount":"保存済みアカウントが選択されていません","minecraft.modeAuthlib":"サードパーティ","minecraft.removeAccount":"アカウントを削除","minecraft.addAuthlib":"サードパーティアカウントを追加","minecraft.authlibServer":"サーバー API URL","minecraft.authlibUsername":"ユーザー名 / メール","minecraft.authlibPassword":"パスワード","minecraft.authlibHelp":"サーバーの Yggdrasil API ルートを入力してください（例: https://example.com/api/yggdrasil）。パスワードはそのサーバーにのみ送信され、保存されません。localhost 以外では HTTPS が必要です。","minecraft.authlibSigningIn":"ログイン中…","minecraft.authlibSignIn":"サードパーティサーバーへログイン","minecraft.newOffline":"新しいオフラインアカウント","minecraft.authlibSignedIn":"サードパーティアカウントでログインしました","minecraft.authlibAccount":"サードパーティアカウント","minecraft.profileEyebrowAuthlib":"サードパーティ / MINECRAFT アカウント","minecraft.modeAuthlibLabel":"サードパーティ（authlib-injector）","minecraft.downloadSource":"ダウンロード元","minecraft.downloadSourceOfficial":"公式（Mojang）","minecraft.downloadSourceMirror":"BMCLAPI ミラー（中国）","minecraft.downloadSourceHelp":"公式は Mojang サーバーを使用します。BMCLAPI はバニラ Minecraft のファイルのみをミラーし、ローダーのメタデータとインストーラーは各公式サーバーを使用します。","minecraft.downloadCancel":"キャンセル","minecraft.javaDownload":"対応 Java をダウンロード","minecraft.javaDownloading":"Java をダウンロード中…","minecraft.javaDownloaded":"Java ランタイムをダウンロードしました","minecraft.javaDownloadedDetail":"Java {major} をダウンロードして選択しました。保存後に反映されます。","minecraft.javaDownloadFailed":"Java をダウンロードできませんでした","minecraft.downloadPhaseJavaDownload":"Java ランタイムをダウンロード中","minecraft.downloadPhaseJavaExtract":"Java ランタイムを展開中","minecraft.memory":"メモリ（MB）","minecraft.memoryHelp":"Java の最大ヒープサイズ（512〜32768 MB）。","minecraft.isolation":"バージョン分離","minecraft.isolationHelp":"セーブ、設定、コンフィグ、MOD、リソースパック、シェーダーをこのプロフィールのバージョンフォルダーに保存します。複数のバージョンや MOD ベースを使う場合に推奨します。","minecraft.accountPanelTitle":"Minecraft アカウント","minecraft.profileEyebrowOffline":"ローカル / MINECRAFT アカウント","minecraft.downloadPhaseInstaller":"MOD ベースのインストーラーを実行中","minecraft.downloadPhaseLoaderDownload":"MOD ベースのインストーラーをダウンロード中","minecraft.downloadPhaseLoaderLibraries":"MOD ベースのライブラリをダウンロード中","minecraft.loaderHelp":"このバージョンと一緒に MOD ベースをオンラインでダウンロード・インストールできます。Fabric と Quilt は公式 Meta API を使用し、Forge と NeoForge は Java で公式インストーラーを実行するため時間がかかることがあります。","minecraft.loaderNeoForge":"NeoForge（最新版）","minecraft.loaderForge":"Forge（最新版）","minecraft.loaderQuilt":"Quilt（最新）","minecraft.loaderFabric":"Fabric（最新安定版）","minecraft.loaderVanilla":"なし — バニラのみ","minecraft.loaderLabel":"MOD ベース（任意）","minecraft.downloadTarget":"インストール先：{path}","minecraft.downloadRootHelp":"任意のフォルダーを選択してください。\u003cフォルダー>\\.minecraft に自動インストールされるので、.minecraft を選ぶ必要はありません。","minecraft.downloadRoot":"ダウンロード先フォルダー","minecraft.sourceHelp":"既存の .minecraft を使うか、選んだフォルダーにダウンロードできます。ダウンロード先に .minecraft が自動で作成されるため、.minecraft を手動で選ぶ必要はありません。","minecraft.sourceDownload":"オンラインでダウンロード","minecraft.sourceInstalled":"インストール済みの Minecraft","minecraft.sourceLabel":"Minecraft の入手元","minecraft.localSkin":"ローカルスキン","minecraft.offlineSkinLoaded":"ローカルのスキンファイルを表示中","minecraft.modeOfflineLabel":"オフライン（ローカル）","minecraft.modeOnlineLabel":"オンライン（Microsoft）","minecraft.launchMode":"起動モード","minecraft.offlineAccount":"オフラインアカウント","minecraft.offlineReady":"オフラインアカウントの準備完了：{name}","minecraft.offlineSaved":"オフラインアカウントを保存しました","minecraft.saveOffline":"オフラインアカウントを保存","minecraft.offlineSkinHelp":"任意の PNG スキン（64×64 または 64×32）。アプリのデータフォルダーにコピーされ、ユーザープロフィールに表示されます。バニラのオフラインプレイはスキンをアップロードしません。ゲーム内で表示するには CustomSkinLoader などのスキン MOD を使用してください。","minecraft.offlineSkinPlaceholder":"64×64 または 64×32 の PNG を選択","minecraft.offlineSkin":"スキンファイル","minecraft.offlineUsername":"オフラインユーザー名","minecraft.modeOffline":"オフライン","minecraft.modeOnline":"オンライン","minecraft.modeLabel":"Minecraft モード","minecraft.offlineBody":"オフラインモードはローカルのユーザー名を使い、Microsoft ログインや所有権確認を行いません。オンラインとオフラインはいつでも切り替えられます。","minecraft.downloadTitle":"Minecraft バージョンをオンラインでダウンロード","minecraft.downloadOpen":"バージョンをオンラインでダウンロード","minecraft.downloadClose":"ダウンロードパネルを閉じる","minecraft.downloadIntro":"Mojang の公式バージョン一覧を取得し、クライアント、ライブラリ、ネイティブ、アセットインデックス、アセットをこの Minecraft フォルダーにインストールします。","minecraft.downloadLocation":"ダウンロード先","minecraft.downloadLocationHelp":"インストール先の .minecraft フォルダーを選択します。一致する既存ファイルは再利用され、他のバージョンは保持されます。","minecraft.downloadSearch":"バージョンを検索（例: 1.21、snapshot）","minecraft.downloadButton":"選択したバージョンをダウンロード","minecraft.downloading":"ダウンロード中…","minecraft.downloadPhaseManifest":"バージョン一覧を取得中…","minecraft.downloadPhaseClient":"クライアントをダウンロード中…","minecraft.downloadPhaseLibraries":"ライブラリをダウンロード中","minecraft.downloadPhaseAssets":"アセットをダウンロード中","minecraft.downloadPhaseDone":"仕上げ中…","minecraft.downloadComplete":"Minecraft バージョンをダウンロードしました","minecraft.downloadCompleteDetail":"{version} をインストールして選択しました。","minecraft.downloadLoadingManifest":"Mojang のバージョン一覧を読み込み中…","minecraft.profileTitle":"ユーザープロフィール","minecraft.profileEyebrow":"MICROSOFT / MINECRAFT アカウント","minecraft.skinPreview":"Minecraft キャラクターのスキンプレビュー","minecraft.noSkin":"スキンプレビューを取得できません。再ログインするか再試行してください。","minecraft.playerName":"プレイヤー名","minecraft.uuid":"UUID","minecraft.editionLabel":"エディション","minecraft.editionJava":"Minecraft: Java Edition","minecraft.accountType":"アカウントの種類","minecraft.microsoftAccount":"Microsoft アカウント","minecraft.skinActive":"スキン：{state}","minecraft.skinActiveState":"有効","minecraft.retryProfile":"再試行","minecraft.modBases":"MOD ベース（Fabric / Forge など）","minecraft.vanillaVersions":"バニラバージョン","minecraft.modBaseValue":"MOD ベース：{base}","minecraft.accountTitle":"Microsoft アカウント","minecraft.accountBody":"Minecraft: Java Edition には、ゲームを所有する正規の Microsoft アカウントが必要です。ログインは Microsoft のページでのみ行い、パスワードをこのアプリに入力することはありません。","minecraft.signIn":"Microsoft でログイン","minecraft.signingIn":"ログインを開始中…","minecraft.signOut":"サインアウト","minecraft.signedIn":"Minecraft にログインしました","minecraft.loginTitle":"Microsoft で Sytronic Runner にサインイン","minecraft.loginBody":"Microsoft のサインインページでこのコードを入力して Sytronic Runner を承認します。このウィンドウは自動で更新されます。","minecraft.openLoginPage":"Microsoft のログインページを開く","minecraft.cancelLogin":"ログインをキャンセル","minecraft.codeExpired":"ログインコードの有効期限が切れました。もう一度やり直してください。","minecraft.declined":"Microsoft ログインが拒否されました。","minecraft.folder":"Minecraft ゲームフォルダー","minecraft.folderHelp":"versions と mods を含む .minecraft フォルダーを選択します（通常は %APPDATA%\\.minecraft）。","minecraft.version":"Minecraft バージョン / MOD ベース","minecraft.versionHelp":"インストール済みのバニラ、または Fabric・Quilt・Forge・NeoForge のバージョンを選択します。先に公式ランチャーで一度インストールしてください。","minecraft.refresh":"バージョンを再読み込み","minecraft.scanning":"スキャン中…","minecraft.chooseVersion":"バージョンを選択","minecraft.noVersions":"versions/ にインストール済みバージョンが見つかりません","minecraft.vanilla":"バニラ","minecraft.java":"Java 実行ファイル","minecraft.javaHelp":"任意。空欄の場合は JAVA_HOME、PATH、Minecraft フォルダー内のランタイムを自動で確認します。","minecraft.fieldsRequired":"Minecraft ゲームフォルダーとインストール済みバージョンを選択してください。","common.cancel":"キャンセル","common.close":"閉じる","web.nav":"アカウント","web.eyebrow":"Sytronic Runner Web","web.metaDescription":"Web から Sytronic Account を管理：アカウント連携、Hub 共有、プレイ時間、バックアップ。","web.loading":"アカウントを読み込み中…","web.retry":"再試行","web.networkError":"Sytronic Cloud に接続できません。接続を確認して再試行してください。","web.sessionExpired":"セッションの有効期限が切れました。もう一度サインインしてください。","web.actionFailed":"操作に失敗しました。もう一度お試しください。","web.localPlaytimeNote":"ローカルのプレイ時間は Sytronic Runner をインストールしたコンピューターにのみ保存されます。このページには同期済みのクラウド集計が表示されます。","web.cloudPlaytimeNote":"Sytronic Cloud に同期された完了セッションの集計です。","web.backupWebNote":"テキスト設定のバックアップの作成と復元は Sytronic Runner デスクトップアプリで行います。ここでは既存のバックアップをダウンロードまたは削除できます。","web.backupDownload":"ダウンロード","web.backupDownloaded":"バックアップをダウンロードしました","web.backupDownloadFailed":"バックアップをダウンロードできませんでした","web.microsoftUnlinkNeedsHub":"Microsoft の連携を解除する前に Sytronic Account を連携してください。","web.signOutSuccess":"サインアウトしました","web.signOutConfirm":"このブラウザーで Sytronic Cloud からサインアウトしますか？コンピューターのローカルデータには影響しません。","web.popupBlocked":"ブラウザーがサインインウィンドウをブロックしました。このページのポップアップを許可して再試行してください。","web.lastPlayed":"最終プレイ","web.sessionsCount":"{count} 回","web.navOverview":"概要","web.navSharing":"共有","web.navPlaytime":"プレイ時間","web.navBackups":"バックアップ","web.flowCancel":"キャンセル"}</script>
+      </div>
+    </main>
+    <footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <a class="brand" href="/ja/" aria-label="Sytronic Runner">
+          <img src="/assets/icon.png" width="25" height="25" alt="">
+          <span>Sytronic Runner</span>
+        </a>
+        <p>所有するゲームのための、静かでローカルファーストなランチャー。</p>
+      </div>
+      <div class="footer-col">
+        <h2>製品</h2>
+        <ul class="footer-links">
+          <li><a href="/ja/#features">機能</a></li>
+          <li><a href="/ja/#download">ダウンロード</a></li>
+          <li><a href="/ja/account/">アカウント</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h2>リソース</h2>
+        <ul class="footer-links">
+          <li><a href="https://github.com/sytronichub/sytronicrunner/releases" target="_blank" rel="noopener noreferrer">リリース</a></li>
+          <li><a href="https://github.com/sytronichub/sytronicrunner" target="_blank" rel="noopener noreferrer">ソースコード</a></li>
+          <li><a href="https://github.com/sytronichub/sytronicrunner/issues" target="_blank" rel="noopener noreferrer">イシュー</a></li>
+          <li><a href="https://github.com/sytronichub/sytronicrunner/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT ライセンス</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h2>法的情報</h2>
+        <ul class="footer-links">
+          <li><a href="/ja/privacy/">プライバシーポリシー</a></li>
+          <li><a href="/ja/terms/">利用規約</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© 2026 Sytronic Runner のコントリビューター</span>
+      <div class="footer-language" aria-label="言語">
+        <span>言語:</span> <a href="/account/" lang="en" hreflang="en">English</a><span aria-hidden="true"> · </span><a href="/zh-CN/account/" lang="zh-CN" hreflang="zh-CN">简体中文</a><span aria-hidden="true"> · </span><a href="/zh-TW/account/" lang="zh-TW" hreflang="zh-TW">繁體中文</a><span aria-hidden="true"> · </span><a href="/ja/account/" lang="ja" hreflang="ja" aria-current="page">日本語</a><span aria-hidden="true"> · </span><a href="/ko/account/" lang="ko" hreflang="ko">한국어</a>
+      </div>
+    </div>
+  </div>
+</footer>
+  </div>
+  <script src="/site.js" defer></script>
+  <script type="module" src="/account/account.js"></script>
+</body>
+</html>

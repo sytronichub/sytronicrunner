@@ -17,7 +17,7 @@ const server = http.createServer((request, response) => {
   requests += 1;
   seen.push({ url: request.url, userAgent: request.headers['user-agent'] || '', accept: request.headers.accept || '' });
   response.setHeader('Content-Type', 'application/json');
-  if (requests === 1) {
+  if (requests <= 2) {
     response.statusCode = 200;
     response.end(
       JSON.stringify({
@@ -25,7 +25,7 @@ const server = http.createServer((request, response) => {
         name: 'Sytronic Runner 99.0.0',
         html_url: 'https://github.com/sytronichub/sytronicrunner/releases/tag/v99.0.0',
         published_at: '2026-12-25T10:00:00Z',
-        body: `SHA-256: ${'a'.repeat(64)}`,
+        body: `## What's new\n\n- Startup update prompt test\n- Check the alert\n\nSHA-256: ${'a'.repeat(64)}`,
         assets: [
           {
             name: 'Sytronic-Runner-99.0.0-win-x64.zip',
@@ -38,7 +38,7 @@ const server = http.createServer((request, response) => {
     );
     return;
   }
-  if (requests === 2) {
+  if (requests === 3) {
     response.statusCode = 200;
     response.end(
       JSON.stringify({
@@ -82,6 +82,14 @@ try {
   page.on('pageerror', (error) => console.log('[pageerror]', error.message));
   await page.setViewportSize({ width: 1380, height: 900 });
   await page.waitForSelector('.app-shell', { timeout: 20_000 });
+  await page.waitForSelector('.startup-update-modal', { timeout: 15_000 });
+  assert.match(await page.locator('.startup-update-modal').innerText(), /Version 99\.0\.0 is available\./);
+  assert.match(await page.locator('.startup-update-modal').innerText(), /Startup update prompt test/);
+  assert.match(await page.locator('.startup-update-modal').innerText(), /What's new/);
+  assert.equal(requests, 1);
+  await page.screenshot({ path: path.join(root, 'artifacts', 'ui-startup-update-prompt.png') });
+  await page.getByRole('button', { name: 'Later' }).click();
+  await page.waitForSelector('.startup-update-modal', { state: 'detached' });
   await page.locator('.sidebar-footer .settings-link').click();
   await page.waitForSelector('.page--settings');
   assert.equal(await page.locator('.updates-panel').count(), 1);
@@ -95,7 +103,7 @@ try {
   await page.waitForSelector('.update-result--available', { timeout: 15_000 });
   assert.match(await page.locator('.update-result--available').innerText(), /Version 99\.0\.0 is available\./);
   assert.equal((await page.locator('#install-update').innerText()).trim(), 'Update to 99.0.0');
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
   assert.equal(seen[0].url, feedPath);
   assert.equal(seen[0].accept, 'application/vnd.github+json');
   assert.equal(seen[0].userAgent, `Sytronic-Runner/${currentVersion}`);
@@ -119,7 +127,7 @@ try {
   await page.locator('#check-updates').click();
   await page.waitForSelector('.update-result--ok', { timeout: 15_000 });
   assert.equal(await page.locator('.update-result--ok').innerText(), "You're on the latest version.");
-  assert.equal(requests, 2);
+  assert.equal(requests, 3);
   assert.equal(await page.locator('.update-result--available').count(), 0);
 
   // 3) GitHub/network failures surface an inline error instead of a crash.
@@ -127,7 +135,7 @@ try {
   await page.waitForSelector('.update-result--error', { timeout: 15_000 });
   assert.match(await page.locator('.update-result--error').innerText(), /Couldn't check for updates\./);
   assert.match(await page.locator('.update-result--error').innerText(), /500/);
-  assert.equal(requests, 3);
+  assert.equal(requests, 4);
   assert.equal(await page.locator('#check-updates').isEnabled(), true);
 
   passed = true;

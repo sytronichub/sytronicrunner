@@ -37,7 +37,7 @@ Website: [runner.sytronichub.com](https://runner.sytronichub.com) | Repository: 
 
 ### Project website
 
-The official site lives at [runner.sytronichub.com](https://runner.sytronichub.com), published with GitHub Pages from the generated `site/` directory. It includes an Apple-inspired product homepage, privacy policy and terms of use in the same five languages as the app (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`).
+The official site lives at [runner.sytronichub.com](https://runner.sytronichub.com), published with GitHub Pages from the generated `site/` directory. It includes an Apple-inspired product homepage, privacy policy and terms of use in the same five languages as the app (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`). The browser account console at [/account/](https://runner.sytronichub.com/account/) (and `/<locale>/account/`) uses an Xbox-inspired green profile-and-cards layout and mirrors the desktop Account settings.
 
 ```powershell
 npm run site:build        # regenerate localized HTML/CSS, OG image, sitemap and CNAME
@@ -189,6 +189,7 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - A Hub account with a linked Microsoft identity reuses the matching existing Microsoft-based Runner Cloud account on Hub sign-in (no email-only guessing); a plain Hub account can still link or sign in independently.
 - Microsoft account binding is shared with Sytronic Account (Hub) through the same verified Microsoft `tid:sub` identity: Microsoft sign-in reuses a Sytronic Account already bound to it, Hub-linked accounts refresh their Microsoft binding from Sytronic Account, and a Runner-verified Microsoft sign-in is mirrored back to Sytronic Account. Unlinking Microsoft from Sytronic Account releases the mirrored Runner sign-in binding.
 - The **Account** page shows the current sign-in method (Microsoft or Sytronic Hub) and account-binding details for both Microsoft and Sytronic Hub. Per-game playtime labels show `<profile name>（<real game name> (<region>)）`; the region suffix is omitted when the profile is not region-specific.
+- The **Runner Web account console** (`runner.sytronichub.com/account/`, plus localized `/<locale>/account/` routes) supports Microsoft device-code sign-in and Sytronic Account OAuth, binding/unbinding both providers, Hub sharing switches, cloud playtime, backup download/delete, and cloud-account deletion. It reuses the same Sytronic Cloud account and Worker API as the desktop app; text backups are still created and restored in the desktop app because only it has the local configuration.
 - When signed in, the sidebar **Account** icon and the account hero use the user's avatar: the Hub avatar, or the Microsoft Graph photo fetched during Microsoft device-code sign-in (scope `User.Read`). If no photo is available, an initial-letter avatar is shown instead.
 - Game records and presence remain in Sytronic Cloud D1. Hub reads the shared summary server-to-server and does not store a copy. Hub sign-in/linking and Microsoft sign-in/binding live in `F:\SYHubNew\sytronichub`; setup notes are in `cloud/README.md` and `docs/RUNNER-SSO.md` there.
 
@@ -198,6 +199,8 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - Microsoft can be linked to or unlinked from the signed-in account from Runner itself (its binding stays shared with Sytronic Account).
 - Hub-sharing permissions (playtime and current game) now use accessible switch controls instead of checkboxes.
 - The Hub profile page now shows opted-in playtime and current-game cards at the top of the right sidebar; the current-game card is omitted when no game is running.
+- The Runner Web account console now covers the desktop Account settings with an Xbox-inspired green profile header, sidebar navigation and cards: Microsoft and Sytronic Account sign-in/binding, sharing switches, playtime stats, backup download/delete and cloud-account deletion.
+- At startup the app checks GitHub Releases for a newer version. When one is available it automatically opens an update prompt with the GitHub Release notes and lets the user choose **Later**, **Open release on GitHub**, or **Update to {version}**.
 
 ## 0.6.18 highlights
 
@@ -272,7 +275,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
 - If a release has no verified zip asset or no `SHA-256: ...` line in its notes, the install button is hidden and only the release page link is offered. Only GitHub release pages under `https://github.com/sytronichub/sytronicrunner/releases` and zip downloads under `https://github.com/sytronichub/sytronicrunner/releases/download/` are accepted.
-- Checking and installing are manual. The app makes no network request for updates at startup or in the background. The check sends no profile, MOD, or machine data — only a normal GitHub request with the app version in its User-Agent. The update download happens only after you press the update button.
+- At startup the app automatically checks GitHub Releases for a newer version. If one is available, a dialog shows the release notes from GitHub and asks whether to update; **Later** dismisses it without downloading. Checks can also be started manually in Settings. Startup checks are best-effort and failures never block the app. The check sends no profile, MOD, or machine data — only a normal GitHub request with the app version in its User-Agent. The update download happens only after you press the update button.
 - Update downloads and the helper log stay in `<data folder>\update-cache\<version>\` (beside the workspace). If replacing files fails (for example, the install folder is not writable), the helper writes the reason to `apply-update.log` there and tries to relaunch the existing installation.
 - GitHub API failures (offline, rate limit, no stable release yet) are shown inline in Settings and never block the rest of the app.
 
@@ -282,7 +285,7 @@ This version intentionally has no online mod resource feature:
 
 - No Workshop page, resource catalog, feed URL, source management, or download queue.
 - No remote MOD download, checksum-receipt, or remote-install code in the Electron main process or preload API. The only remote install is Sytronic Runner's own checksum-verified application update described above.
-- Optional outbound requests are the GitHub release check/update download, Microsoft/Xbox/Minecraft account requests when you sign in, open a Minecraft User profile, or launch Minecraft, and Mojang/Minecraft download requests only when you press **Download selected version**. There is no telemetry and no background update timer.
+- Optional outbound requests are the GitHub release check at startup or on demand, update downloads when approved, Microsoft/Xbox/Minecraft account requests when you sign in, open a Minecraft User profile, or launch Minecraft, and Mojang/Minecraft download requests only when you press **Download selected version**. There is no telemetry and no periodic background update timer.
 - No bundled downloadable asset archives. The only bundled files are the sample workspace data, the harmless demo executable, icons, and application source.
 - The renderer's CSP does not allow connecting to remote origins. Release metadata, the validated update download, opening the release link, Microsoft sign-in, Minecraft profile/skin fetches, and online Minecraft version downloads are handled by the main process.
 
@@ -290,7 +293,7 @@ Upgrading an older workspace is automatic. Profiles and locally stored mods are 
 
 ## Where things live
 
-The default data folder is `data` beside the executable for the portable build (`.data` in a source checkout), or the directory in `SYTRONIC_DATA_DIR`.
+The default data folder is `data` beside the executable for the portable build (`.data` in a source checkout), or the directory in `SYTRONIC_DATA_DIR`. It is created automatically at startup. The installed copy lives in `%LOCALAPPDATA%\Programs\Sytronic Runner`, so its default data folder is `%LOCALAPPDATA%\Programs\Sytronic Runner\data`, inside AppData; a portable copy extracted elsewhere keeps its `data` folder beside the executable.
 
 | Path | Contents |
 | --- | --- |
@@ -377,7 +380,7 @@ scripts/
 tests/
   backend.test.mjs        13 unit/integration tests
   cloud.test.mjs           9 playtime/local queue/cloud auth/Hub SSO manager/text backup/game label/Worker helper tests
-  cloud-hub.test.mjs       2 Worker-route integration tests for Hub link/login, sharing, presence, profile bridge and shared Microsoft binding
+  cloud-hub.test.mjs       3 Worker-route integration tests for Hub link/login, sharing, presence, profile bridge, shared Microsoft binding and the browser account console
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests
