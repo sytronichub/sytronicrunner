@@ -46,6 +46,18 @@
       .replaceAll("'", '&#39;');
   }
 
+  function maskEmail(email) {
+    const value = String(email || '');
+    const at = value.indexOf('@');
+    if (at <= 0) return value;
+    const local = value.slice(0, at);
+    const domain = value.slice(at + 1);
+    if (!local || !domain || local.includes('*')) return value;
+    if (local.length === 1) return `${local}***@${domain}`;
+    if (local.length === 2) return `${local[0]}***${local[1]}@${domain}`;
+    return `${local[0]}***${local[local.length - 1]}@${domain}`;
+  }
+
   function randomBase64Url(bytes = 32) {
     const data = new Uint8Array(bytes);
     crypto.getRandomValues(data);
@@ -153,6 +165,16 @@
     });
   }
 
+  function gameRecordLabel(game) {
+    const base = String(game?.gameName || '').trim();
+    const profile = String(game?.profileName || '').trim();
+    if (!base) return profile || String(game?.profileId || '') || 'Game';
+    const region = game?.edition === 'cn' ? 'CN' : game?.edition === 'global' ? 'Global' : '';
+    const real = `${base}${region ? ` (${region})` : ''}`;
+    if (!profile || profile === real || profile === base) return real;
+    return `${profile} (${real})`;
+  }
+
   function formatBytes(value) {
     const bytes = Number(value) || 0;
     if (bytes < 1024) return `${bytes} B`;
@@ -248,7 +270,7 @@
         game.lastPlayedAt ? `${t('web.lastPlayed')} ${formatDate(game.lastPlayedAt)}` : '',
       ].filter(Boolean).join(' · ');
       return `<li class="xw-game">
-        <div class="xw-game-name"><strong>${escapeHtml(game.gameName || game.profileId || '')}</strong><span>${escapeHtml(metadata)}</span></div>
+        <div class="xw-game-name"><strong>${escapeHtml(gameRecordLabel(game))}</strong><span>${escapeHtml(metadata)}</span></div>
         <span class="xw-game-duration">${escapeHtml(duration(game.totalSeconds))}</span>
       </li>`;
     }).join('');
@@ -275,7 +297,7 @@
         <p class="xw-note">${escapeHtml(t('cloud.hubStorageNote'))}</p>`
       : `<p class="xw-empty">${escapeHtml(t('cloud.bindingNotConnected'))} · ${escapeHtml(t('cloud.hubBody'))}</p>`;
     const microsoftStatus = overview.microsoftLinked
-      ? (user.email || t('cloud.bindingConnected'))
+      ? (maskEmail(user.email) || t('cloud.bindingConnected'))
       : t('cloud.bindingNotConnected');
     const hubStatus = hub.linked && hub.hub
       ? `@${escapeHtml(hub.hub.username || '')} · UID ${escapeHtml(hub.hub.uid)}`
@@ -335,7 +357,7 @@
           <div class="xw-profile-copy">
             <p class="xw-profile-caption">${escapeHtml(t('cloud.accountCaption'))}</p>
             <h1>${escapeHtml(displayName)}</h1>
-            <p class="xw-profile-meta">${escapeHtml(user.email || t('cloud.accountHint'))}<span aria-hidden="true"> • </span>${escapeHtml(signedInLabel)}</p>
+            <p class="xw-profile-meta">${escapeHtml(maskEmail(user.email) || t('cloud.accountHint'))}<span aria-hidden="true"> • </span>${escapeHtml(signedInLabel)}</p>
           </div>
           <div class="xw-topbar-actions xw-profile-actions">
             ${button(state.busy === 'refresh' ? t('cloud.refreshing') : t('cloud.refresh'), 'refresh', 'xw-btn xw-btn--top', `data-refresh="1" ${locked ? 'disabled' : ''}`)}

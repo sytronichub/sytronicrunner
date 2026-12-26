@@ -6,7 +6,7 @@ Cloudflare Workers Free + D1 Free backend for the optional Sytronic account.
 
 - Microsoft `sub` / `tid`, display name and optional email from the Microsoft ID token;
 - SHA-256 hashes of opaque app session tokens (never the raw token);
-- completed play sessions: profile id, game name, computer device name, start/end and duration;
+- completed play sessions: profile id, configuration/profile name, canonical English game name, edition, executable name, computer device name, start/end and duration;
 - per-session sign-in method (`microsoft` or `hub`) and the account's linked
   Microsoft / Sytronic Hub binding state for the Account page;
 - **text configuration backups**: profiles, settings and the active profile id.
@@ -99,6 +99,12 @@ after three minutes without a heartbeat.
 `GET /api/me` groups playtime by game and device (`deviceName`), so records from
 different computers stay distinguishable. Older rows synced before migration
 0004 keep an empty device name.
+
+Migration 0005 adds `profile_name`, `edition` and `executable_name` to each
+play session. `/api/me` returns `profileName`, `gameName`, `edition`,
+`executableName`, `deviceName`, session count and last-played time per group.
+User email addresses in API responses are masked Hub-style
+(`a***b@example.com`, always three asterisks).
 
 The browser account console at `https://runner.sytronichub.com/account/` uses
 the same authenticated API. CORS is allowed only for origins listed in the

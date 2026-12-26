@@ -23,7 +23,7 @@ import { detectAnimeLoader } from './core/anime-detect.js';
 import { downloadJavaRuntime, downloadMinecraftVersion, ensureAuthlibInjector, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
 import { PRESETS } from './core/presets.js';
-import { gameDisplayLabel } from '../shared/game-display.js';
+import { gameDisplayLabel, gameSessionInfo } from '../shared/game-display.js';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -447,7 +447,16 @@ async function syncPendingPlaySessions() {
   try {
     let changed = false;
     for (let round = 0; round < 10; round += 1) {
-      const pending = playtimeTracker.takePending(50);
+      const pending = playtimeTracker.takePending(50).map((session) => {
+        // Queued sessions from older builds only stored the profile name.
+        // Enrich them with the current profile's real game name/edition/exe
+        // before their first upload.
+        const legacyShape = !session.edition && !session.executableName
+          && session.profileName === session.gameName;
+        if (!legacyShape) return session;
+        const profile = service.store.state.profiles.find((item) => item.id === session.profileId);
+        return profile ? { ...session, ...gameSessionInfo(profile, PRESETS) } : session;
+      });
       if (!pending.length) break;
       await cloudAuth.syncPlaySessions(pending);
       playtimeTracker.markSynced(pending.map((session) => session.id));
@@ -1399,7 +1408,8 @@ async function start() {
   });
   service.on('launch-start', ({ profileId }) => {
     try {
-      playtimeTracker.start(service.profile(profileId));
+      const profile = service.profile(profileId);
+      playtimeTracker.start(profile, gameSessionInfo(profile, PRESETS));
       service.emitChanged();
     } catch {
       /* A missing profile should not break the launch itself. */

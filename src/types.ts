@@ -197,6 +197,9 @@ export type CloudLoginPoll =
 export interface CloudGameSummary {
   profileId: string;
   gameName: string;
+  profileName: string;
+  edition: string;
+  executableName: string;
   deviceName: string;
   totalSeconds: number;
   sessions: number;

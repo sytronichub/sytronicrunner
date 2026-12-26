@@ -11,6 +11,16 @@ function clampDuration(seconds) {
   return Math.min(MAX_SESSION_SECONDS, Math.max(1, Math.round(Number(seconds) || 1)));
 }
 
+function normalizeSessionInfo(fallbackName, metadata = {}) {
+  const fallback = String(fallbackName || 'Game').trim().slice(0, 80) || 'Game';
+  return {
+    profileName: String(metadata?.profileName ?? fallback).trim().slice(0, 80) || fallback,
+    gameName: String(metadata?.gameName ?? fallback).trim().slice(0, 80) || fallback,
+    edition: String(metadata?.edition ?? '').trim().slice(0, 20),
+    executableName: String(metadata?.executableName ?? '').trim().slice(0, 120),
+  };
+}
+
 /**
  * Local-first playtime tracking. It never needs a Sytronic account: sessions
  * are recorded on this PC and queued for the optional cloud sync.
@@ -39,15 +49,18 @@ export class PlaytimeTracker {
     if (Array.isArray(stored.pending)) {
       this.state.pending = stored.pending
         .filter((item) => item && typeof item.id === 'string' && typeof item.profileId === 'string')
-        .map((item) => ({
-          id: String(item.id),
-          profileId: String(item.profileId),
-          gameName: String(item.gameName || 'Game').slice(0, 80),
-          deviceName: String(item.deviceName || '').trim().slice(0, 80),
-          startedAt: String(item.startedAt || new Date().toISOString()),
-          endedAt: String(item.endedAt || new Date().toISOString()),
-          durationSeconds: clampDuration(item.durationSeconds),
-        }));
+        .map((item) => {
+          const info = normalizeSessionInfo(item.gameName || 'Game', item);
+          return {
+            id: String(item.id),
+            profileId: String(item.profileId),
+            ...info,
+            deviceName: String(item.deviceName || '').trim().slice(0, 80),
+            startedAt: String(item.startedAt || new Date().toISOString()),
+            endedAt: String(item.endedAt || new Date().toISOString()),
+            durationSeconds: clampDuration(item.durationSeconds),
+          };
+        });
     }
     if (stored.active && typeof stored.active === 'object') {
       // A previous run may have closed or crashed before the game exit event.
@@ -60,7 +73,7 @@ export class PlaytimeTracker {
         if (!Number.isFinite(started)) continue;
         const ended = Number.isFinite(seen) && seen >= started ? seen : started;
         const durationSeconds = clampDuration((ended - started) / 1000);
-        this.complete(profileId, active.sessionId, active.gameName || 'Game', new Date(started).toISOString(), new Date(ended).toISOString(), durationSeconds, false, active.deviceName || '');
+        this.complete(profileId, active.sessionId, active.gameName || 'Game', new Date(started).toISOString(), new Date(ended).toISOString(), durationSeconds, false, active.deviceName || '', active.metadata || {});
       }
       this.state.active = {};
       this.save();
@@ -72,26 +85,29 @@ export class PlaytimeTracker {
     writeJsonAtomic(this.file, this.state);
   }
 
-  complete(profileId, sessionId, gameName, startedAt, endedAt, durationSeconds, persist = true, deviceName = '') {
-    const game = this.state.games[profileId] || { gameName, totalSeconds: 0 };
-    game.gameName = String(gameName || game.gameName || 'Game').slice(0, 80);
+  complete(profileId, sessionId, gameName, startedAt, endedAt, durationSeconds, persist = true, deviceName = '', metadata = {}) {
+    const info = normalizeSessionInfo(gameName, metadata);
+    const game = this.state.games[profileId] || { gameName: info.profileName, totalSeconds: 0 };
+    game.gameName = info.profileName;
     game.totalSeconds += durationSeconds;
     this.state.games[profileId] = game;
     this.state.pending.push({
-      id: sessionId, profileId, gameName: game.gameName,
+      id: sessionId, profileId, ...info,
       deviceName: String(deviceName || this.deviceName || '').trim().slice(0, 80),
       startedAt, endedAt, durationSeconds,
     });
     if (persist) this.save();
   }
 
-  start(profile) {
+  start(profile, metadata = null) {
     if (!profile?.id || this.state.active[profile.id]) return;
     const now = new Date().toISOString();
+    const info = normalizeSessionInfo(profile.name || 'Game', metadata || {});
     this.state.active[profile.id] = {
       sessionId: makeId('play'),
       profileId: profile.id,
-      gameName: String(profile.name || 'Game').slice(0, 80),
+      gameName: info.profileName,
+      metadata: info,
       deviceName: this.deviceName,
       startedAt: now,
       lastSeenAt: now,
@@ -116,6 +132,7 @@ export class PlaytimeTracker {
       durationSeconds,
       true,
       active.deviceName || this.deviceName,
+      active.metadata || {},
     );
     return { id: active.sessionId, profileId, durationSeconds };
   }

@@ -9,6 +9,7 @@ import { WorkspaceStore } from '../electron/core/store.js';
 import { RunnerService } from '../electron/core/services.js';
 import { cloudInternals } from '../cloud/src/index.js';
 import { accountDisplayName } from '../shared/account-name.js';
+import { maskEmail } from '../shared/privacy.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resourcesDir = path.join(root, 'resources');
@@ -31,7 +32,9 @@ function makeService(t) {
 test('playtime tracker records completed sessions locally, persists totals and uploads pending once', (t) => {
   const dataDir = makeTempDir(t);
   const tracker = new PlaytimeTracker({ dataDir, deviceName: 'STUDIO-PC' });
-  tracker.start({ id: 'game-a', name: 'Game A' });
+  tracker.start({ id: 'game-a', name: '游戏配置 A' }, {
+    profileName: '游戏配置 A', gameName: 'Game A', edition: 'cn', executableName: 'GameA.exe',
+  });
   assert.equal(tracker.getPublicState().active.length, 1);
   const startedAt = Date.parse(tracker.getPublicState().active[0].startedAt);
   tracker.finish('game-a', startedAt + 90_000);
@@ -42,12 +45,16 @@ test('playtime tracker records completed sessions locally, persists totals and u
   const pending = tracker.takePending();
   assert.equal(pending[0].durationSeconds, 90);
   assert.equal(pending[0].deviceName, 'STUDIO-PC');
+  assert.equal(pending[0].profileName, '游戏配置 A');
+  assert.equal(pending[0].gameName, 'Game A');
+  assert.equal(pending[0].edition, 'cn');
+  assert.equal(pending[0].executableName, 'GameA.exe');
   tracker.markSynced(pending.map((session) => session.id));
   assert.equal(tracker.getPublicState().pendingCount, 0);
 
   const reloaded = new PlaytimeTracker({ dataDir }).load();
   assert.equal(reloaded.getPublicState().totalSeconds, 90);
-  assert.equal(reloaded.getPublicState().games[0].gameName, 'Game A');
+  assert.equal(reloaded.getPublicState().games[0].gameName, '游戏配置 A');
 });
 
 test('playtime tracker recovers an interrupted session from its last heartbeat', (t) => {
@@ -109,7 +116,7 @@ test('cloud account manager exchanges a Microsoft device-code ID token for a Syt
   const stored = fs.readFileSync(path.join(dataDir, 'cloud-account.json'), 'utf8');
   assert.equal(stored.includes('cloud-session-secret'), false, 'raw session token is encrypted at rest');
   const loaded = new CloudAccountManager({ dataDir, safeStorage, fetchImpl, apiBase: 'https://cloud.test' }).load();
-  assert.equal(loaded.getPublicState().user.email, 'tester@example.com');
+  assert.equal(loaded.getPublicState().user.email, 't***r@example.com');
 });
 
 test('text configuration backup restores profiles/settings and refuses invalid or active restores', (t) => {
@@ -132,6 +139,9 @@ test('cloud Worker helpers clamp play sessions and validate text backups', async
     id: 's1',
     profileId: 'p1',
     gameName: 'Game',
+    profileName: 'My Config',
+    edition: 'cn',
+    executableName: 'Game.exe',
     deviceName: ' DESKTOP-ALICE ',
     startedAt: '2026-12-25T10:00:00.000Z',
     endedAt: '2026-12-25T10:02:05.000Z',
@@ -139,6 +149,10 @@ test('cloud Worker helpers clamp play sessions and validate text backups', async
   });
   assert.equal(session.durationSeconds, 125);
   assert.equal(session.deviceName, 'DESKTOP-ALICE');
+  assert.equal(session.profileName, 'My Config');
+  assert.equal(session.gameName, 'Game');
+  assert.equal(session.edition, 'cn');
+  assert.equal(session.executableName, 'Game.exe');
   assert.equal(cloudInternals.parsePlaySession({ id: 'bad' }), null);
   assert.doesNotThrow(() => cloudInternals.validateBackup({ schema: 'sytronic-runner-text-backup', version: 1, profiles: [{ id: 'p1', name: 'Game' }], settings: {}, activeProfileId: 'p1' }));
   assert.throws(() => cloudInternals.validateBackup({ schema: 'sytronic-runner-text-backup', version: 1, profiles: [{ id: 'p1', name: 'Game' }, { id: 'p1', name: 'Again' }], settings: {} }), /duplicate/);
@@ -258,13 +272,35 @@ test('Sytronic Hub login flow stores the returned cloud session and does not req
 });
 
 test('game display labels combine the profile name, real game name and optional region', async () => {
-  const { gameDisplayLabel } = await import('../shared/game-display.js');
+  const { gameDisplayLabel, gameSessionInfo } = await import('../shared/game-display.js');
   const presets = [{ id: 'starrail', name: 'Honkai: Star Rail' }];
   assert.equal(gameDisplayLabel({ name: '崩铁CN', presetId: 'starrail', edition: 'cn' }, presets), '崩铁CN（Honkai: Star Rail (CN)）');
   assert.equal(gameDisplayLabel({ name: '星铁国际', presetId: 'starrail', edition: 'global' }, presets), '星铁国际（Honkai: Star Rail (Global)）');
   assert.equal(gameDisplayLabel({ name: '星铁', presetId: 'starrail', edition: 'unspecified' }, presets), '星铁（Honkai: Star Rail）');
   assert.equal(gameDisplayLabel({ name: 'Honkai: Star Rail', presetId: 'starrail', edition: 'unspecified' }, presets), 'Honkai: Star Rail');
   assert.equal(gameDisplayLabel({ name: 'Custom', presetId: 'custom', edition: 'cn' }, presets), 'Custom');
+  const custom = gameSessionInfo({
+    name: '我的星铁', presetId: 'custom', exePath: 'D:\\Games\\HonkaiStarRail\\StarRail.exe', edition: 'cn',
+  }, presets);
+  assert.deepEqual(custom, {
+    profileName: '我的星铁', gameName: 'Honkai: Star Rail', edition: 'cn', executableName: 'StarRail.exe',
+  });
+  assert.equal(
+    gameDisplayLabel({ name: '我的星铁', presetId: 'custom', exePath: 'D:\\Games\\StarRail.exe', edition: 'cn' }, presets),
+    '我的星铁（Honkai: Star Rail (CN)）',
+  );
+  assert.deepEqual(
+    gameSessionInfo({ name: '原神国服', presetId: 'custom', exePath: 'C:\\Genshin\\YuanShen.exe' }, presets),
+    { profileName: '原神国服', gameName: 'Genshin Impact', edition: 'cn', executableName: 'YuanShen.exe' },
+  );
+  assert.deepEqual(
+    gameSessionInfo({ name: '自定义', presetId: 'custom', exePath: 'C:\\Games\\my_cool_game.exe' }, presets),
+    { profileName: '自定义', gameName: 'My Cool Game', edition: '', executableName: 'my_cool_game.exe' },
+  );
+  assert.equal(
+    gameSessionInfo({ name: '崩铁国服', presetId: 'starrail', exePath: 'C:\\StarRail.exe' }, presets).gameName,
+    'Honkai: Star Rail',
+  );
 });
 
 test('cloud account manager links and unlinks Microsoft on the signed-in account', async (t) => {
@@ -351,4 +387,13 @@ test('account display name prefers Hub nickname, then Hub username, then Microso
     'Microsoft Ada',
   );
   assert.equal(accountDisplayName(microsoft, null), 'Microsoft Ada');
+});
+
+test('email masks follow the Hub format with exactly three asterisks', () => {
+  assert.equal(maskEmail('kasonlos@163.com'), 'k***s@163.com');
+  assert.equal(maskEmail('ab@example.com'), 'a***b@example.com');
+  assert.equal(maskEmail('a@example.com'), 'a***@example.com');
+  assert.equal(maskEmail('already***masked@example.com'), 'already***masked@example.com');
+  assert.equal(maskEmail('not-an-email'), 'not-an-email');
+  assert.equal(cloudInternals.maskEmail('kasonlos@163.com'), 'k***s@163.com');
 });

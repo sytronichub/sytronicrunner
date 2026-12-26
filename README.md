@@ -49,7 +49,7 @@ The homepage app previews are responsive **HTML/CSS recreations** of the real Sy
 
 ### Portable build
 
-1. Download `Sytronic-Runner-0.6.20-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
+1. Download `Sytronic-Runner-0.6.21-win-x64.zip` from [GitHub Releases](https://github.com/sytronichub/sytronicrunner/releases/latest) (or use the copy in `release/`) and extract it somewhere you can write to.
 2. Run `Sytronic Runner.exe`.
 3. Explore the sample workspace, or choose **Add a game** in the sidebar to set up a real profile.
 
@@ -184,14 +184,24 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - Default API: `https://sytronic-cloud.sytronichub.com` (override with `SYTRONIC_CLOUD_API_URL` for development).
 - Text backups include game profiles, app settings and the active profile id; they exclude MOD files, saves, icons, account tokens and credentials. The newest 10 backups per user are kept.
 - Play sessions are recorded locally first, queued while offline, and uploaded idempotently after sign-in. No background cloud polling is used.
+- Each synced play session carries the device name plus structured game metadata: configuration/profile name, canonical English game name, CN/Global edition and executable process name. Custom games use `shared/game-registry.js` (executable filename → English game name table); older queued sessions are enriched before upload.
 - The app can delete individual backups or the cloud account and all cloud data. Legal pages explain the optional cloud data flow in all five languages.
 - Sytronic Hub SSO uses OAuth 2.0 through the Cloud worker. A linked Hub account can independently opt in to show the total completed playtime and the current game ("playing…") on its Hub profile. Presence is heartbeated only during a game and expires server-side after three minutes.
 - A Hub account with a linked Microsoft identity reuses the matching existing Microsoft-based Runner Cloud account on Hub sign-in (no email-only guessing); a plain Hub account can still link or sign in independently.
 - Microsoft account binding is shared with Sytronic Account (Hub) through the same verified Microsoft `tid:sub` identity: Microsoft sign-in reuses a Sytronic Account already bound to it, Hub-linked accounts refresh their Microsoft binding from Sytronic Account, and a Runner-verified Microsoft sign-in is mirrored back to Sytronic Account. Unlinking Microsoft from Sytronic Account releases the mirrored Runner sign-in binding.
 - The **Account** page shows the current sign-in method (Microsoft or Sytronic Hub) and account-binding details for both Microsoft and Sytronic Hub. Per-game playtime labels show `<profile name>（<real game name> (<region>)）`; the region suffix is omitted when the profile is not region-specific.
 - The **Runner Web account console** (`runner.sytronichub.com/account/`, plus localized `/<locale>/account/` routes) supports direct Microsoft OAuth authorization-code + PKCE sign-in (no device-code input) and Sytronic Account OAuth, binding/unbinding both providers, Hub sharing switches, cloud playtime, backup download/delete, and cloud-account deletion. It reuses the same Sytronic Cloud account and Worker API as the desktop app; text backups are still created and restored in the desktop app because only it has the local configuration.
+- Microsoft-account email addresses are masked using the Hub rule (`k***s@163.com`: first + exactly three asterisks + last + domain) in Worker responses, the desktop Account page and the Web console; old cached raw addresses are masked at display time.
 - When signed in, the sidebar **Account** icon and the account hero use the user's avatar: the Hub avatar, or the Microsoft Graph photo fetched during Microsoft device-code sign-in (scope `User.Read`). If no photo is available, an initial-letter avatar is shown instead.
 - Game records and presence remain in Sytronic Cloud D1. Hub reads the shared summary server-to-server and does not store a copy. Hub sign-in/linking and Microsoft sign-in/binding live in `F:\SYHubNew\sytronichub`; setup notes are in `cloud/README.md` and `docs/RUNNER-SSO.md` there.
+
+## 0.6.21 highlights
+
+- Play sessions now sync structured game metadata: profile/configuration name, canonical English game name, edition (`cn` / `global`) and executable process name, alongside the computer device name. Worker migration 0005 adds those columns and `/api/me` groups records by all of them.
+- Custom game profiles resolve their selected executable filename through the shared exe-name registry (`shared/game-registry.js`) to an English game name (for example `StarRail.exe` → Honkai: Star Rail, `YuanShen.exe` → Genshin Impact + CN). Unknown custom executables fall back to a readable English exe name. Hub presence labels use the same metadata.
+- The Runner Web playtime list now renders `配置名 (English Game Name (Edition)) · N 次记录 · 设备名 · 最近游玩日期` from the structured fields.
+- Microsoft-account emails are masked on the server/API and in both desktop and Web UI using the Hub format: first character + exactly three asterisks + last character + domain (`k***s@163.com`); cached old sessions are masked on display too.
+- Runner Web Microsoft sign-in/binding now uses direct OAuth authorization-code + PKCE redirect instead of the device-code input flow.
 
 ## 0.6.20 highlights
 
@@ -277,7 +287,7 @@ Every game profile has **Launch without mods**. For 3DMigoto and custom-launcher
 
 ## Updates
 
-- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.20` matches the `v0.6.20` release tag.
+- Releases are published on [GitHub](https://github.com/sytronichub/sytronicrunner/releases). The app version `0.6.21` matches the `v0.6.21` release tag.
 - **Settings → Updates → Check for updates** reads the latest public release metadata in the Electron main process and compares it numerically with the installed version. It first asks `https://api.github.com/repos/sytronichub/sytronicrunner/releases/latest`; if GitHub's unauthenticated API is rate-limited or unavailable, it falls back to the public Releases Atom feed at `https://github.com/sytronichub/sytronicrunner/releases.atom`.
 - When a newer release exists, the panel shows its version, publication date, **Update to {version}**, and **Open release on GitHub**. **Update to {version}** downloads the release zip in the app with byte progress, checks its expected size and SHA-256 from the release notes, then starts a small PowerShell helper outside the app folder. The helper waits for Sytronic Runner to exit, replaces the application files while leaving the `data` folder untouched, and relaunches the app with the same arguments. Profiles, MODs, and settings are preserved.
 - While the update downloads, **Pause** stops the current request and keeps the bytes already saved; **Resume** continues from that offset with an HTTP Range request. **Cancel update** removes the partial download and returns the panel to the available-update state. An idle timeout retries stalled connections from the saved offset instead of restarting the whole download.
@@ -386,7 +396,7 @@ scripts/
   validate-minecraft-installers.mjs  Optional live full-game/installer validation harness
 tests/
   backend.test.mjs        13 unit/integration tests
-  cloud.test.mjs           10 playtime/local queue/cloud auth/Hub SSO manager/text backup/game label/Worker helper tests
+  cloud.test.mjs           11 playtime/local queue/cloud auth/Hub SSO manager/text backup/game label/mail mask/Worker helper tests
   cloud-hub.test.mjs       4 Worker-route integration tests for Hub link/login, sharing, presence, profile bridge, shared Microsoft binding and the browser account console
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests

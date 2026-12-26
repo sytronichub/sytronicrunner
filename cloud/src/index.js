@@ -170,11 +170,23 @@ async function createCloudSession(env, userId, method = 'microsoft') {
   return { token, expiresAt };
 }
 
+function maskEmail(email) {
+  const value = String(email || '');
+  const at = value.indexOf('@');
+  if (at <= 0) return value;
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (!local || !domain || local.includes('*')) return value;
+  if (local.length === 1) return `${local}***@${domain}`;
+  if (local.length === 2) return `${local[0]}***${local[1]}@${domain}`;
+  return `${local[0]}***${local[local.length - 1]}@${domain}`;
+}
+
 function userJson(row) {
   return {
     id: Number(row.id),
     displayName: row.display_name,
-    email: row.email || '',
+    email: maskEmail(row.email || ''),
   };
 }
 
@@ -761,17 +773,22 @@ function backupMeta(row) {
 async function summary(env, user) {
   await reconcileLinkedHubIdentity(env, user);
   const gamesQuery = await env.DB.prepare(
-    `SELECT profile_id AS profileId, game_name AS gameName, device_name AS deviceName,
+    `SELECT profile_id AS profileId, game_name AS gameName, profile_name AS profileName,
+            edition, executable_name AS executableName, device_name AS deviceName,
             SUM(duration_seconds) AS totalSeconds, COUNT(*) AS sessions,
             MAX(ended_at) AS lastPlayedAt
        FROM play_sessions WHERE user_id = ?1
-      GROUP BY profile_id, game_name, device_name ORDER BY totalSeconds DESC, lastPlayedAt DESC`,
+      GROUP BY profile_id, game_name, profile_name, edition, executable_name, device_name
+      ORDER BY totalSeconds DESC, lastPlayedAt DESC`,
   )
     .bind(user.id)
     .all();
   const games = (gamesQuery.results || []).map((row) => ({
     profileId: row.profileId,
     gameName: row.gameName,
+    profileName: String(row.profileName || ''),
+    edition: String(row.edition || ''),
+    executableName: String(row.executableName || ''),
     deviceName: String(row.deviceName || ''),
     totalSeconds: Number(row.totalSeconds) || 0,
     sessions: Number(row.sessions) || 0,
@@ -801,6 +818,9 @@ function parsePlaySession(raw) {
   const id = normalizeText(raw.id, 100);
   const profileId = normalizeText(raw.profileId, 100);
   const gameName = normalizeText(raw.gameName, 80);
+  const profileName = normalizeText(raw.profileName ?? raw.profile_name, 80) || gameName;
+  const edition = normalizeText(raw.edition, 20);
+  const executableName = normalizeText(raw.executableName ?? raw.executable_name, 120);
   const deviceName = normalizeText(raw.deviceName ?? raw.device_name, 80);
   const started = Date.parse(raw.startedAt);
   const ended = Date.parse(raw.endedAt);
@@ -810,6 +830,9 @@ function parsePlaySession(raw) {
     id,
     profileId,
     gameName,
+    profileName,
+    edition,
+    executableName,
     deviceName,
     startedAt: new Date(started).toISOString(),
     endedAt: new Date(ended).toISOString(),
@@ -1155,14 +1178,17 @@ async function handle(request, env) {
     const statements = sessions.map((session) =>
       env.DB.prepare(
         `INSERT INTO play_sessions
-          (user_id, client_session_id, profile_id, game_name, device_name, started_at, ended_at, duration_seconds, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+          (user_id, client_session_id, profile_id, game_name, profile_name, edition, executable_name, device_name, started_at, ended_at, duration_seconds, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(user_id, client_session_id) DO NOTHING`,
       ).bind(
         user.id,
         session.id,
         session.profileId,
         session.gameName,
+        session.profileName,
+        session.edition,
+        session.executableName,
         session.deviceName,
         session.startedAt,
         session.endedAt,
@@ -1351,4 +1377,5 @@ export const cloudInternals = {
   linkMicrosoftToRunnerAccount,
   unlinkMicrosoftFromRunnerAccount,
   finishWebMicrosoftAuth,
+  maskEmail,
 };

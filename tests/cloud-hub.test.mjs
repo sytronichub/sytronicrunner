@@ -37,7 +37,7 @@ class Statement {
 
 function makeD1() {
   const db = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial.sql', '0002_hub_sso.sql', '0003_session_auth_method.sql', '0004_play_session_device.sql']) {
+  for (const name of ['0001_initial.sql', '0002_hub_sso.sql', '0003_session_auth_method.sql', '0004_play_session_device.sql', '0005_play_session_game_metadata.sql']) {
     db.exec(fs.readFileSync(path.join(root, 'cloud', 'migrations', name), 'utf8'));
   }
   return {
@@ -129,6 +129,7 @@ test('Worker links Hub OAuth, shares opted-in stats/presence by hub UID, and sup
   assert.equal(before.hub.linked, false);
   assert.equal(before.signInMethod, 'microsoft');
   assert.equal(before.microsoftLinked, true);
+  assert.equal(before.user.email, 'a***e@example.com');
 
   const linkStartResponse = await callWorker(env, '/api/hub/auth/start', { method: 'POST', token: cloudToken, body: { mode: 'link' } });
   assert.equal(linkStartResponse.status, 200);
@@ -566,7 +567,8 @@ test('play-session sync records the computer name and groups records by device',
   const env = { DB, SESSION_DAYS: '30' };
   const session = (id, deviceName, startedAt, endedAt) => ({
     id, profileId: 'starrail-cn',
-    gameName: '崩铁CN (Honkai: Star Rail (CN))',
+    profileName: '崩铁CN', gameName: 'Honkai: Star Rail',
+    edition: 'cn', executableName: 'StarRail.exe',
     deviceName, startedAt, endedAt,
   });
   const uploaded = await callWorker(env, '/api/play-sessions', {
@@ -586,7 +588,10 @@ test('play-session sync records the computer name and groups records by device',
   assert.equal(me.playtime.games.length, 2);
   const desktop = me.playtime.games.find((game) => game.deviceName === 'DESKTOP-ALICE');
   const laptop = me.playtime.games.find((game) => game.deviceName === 'LAPTOP-B');
-  assert.equal(desktop.gameName, '崩铁CN (Honkai: Star Rail (CN))');
+  assert.equal(desktop.profileName, '崩铁CN');
+  assert.equal(desktop.gameName, 'Honkai: Star Rail');
+  assert.equal(desktop.edition, 'cn');
+  assert.equal(desktop.executableName, 'StarRail.exe');
   assert.equal(desktop.sessions, 2);
   assert.equal(desktop.totalSeconds, 150);
   assert.equal(desktop.lastPlayedAt, '2026-12-25T10:03:30.000Z');
