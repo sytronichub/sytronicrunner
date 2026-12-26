@@ -276,3 +276,126 @@ test('Worker links Hub OAuth, shares opted-in stats/presence by hub UID, and sup
   const invalidCallback = await worker.fetch(new Request('https://cloud.test/api/hub/oauth/callback?code=x&state=missing'), env);
   assert.equal(invalidCallback.status, 400);
 });
+
+test('Microsoft identity binding is shared between Sytronic Account and Runner Cloud', async (t) => {
+  const { db, DB } = makeD1();
+  const now = new Date().toISOString();
+  const env = {
+    DB,
+    SESSION_DAYS: '30',
+    SYTRONIC_HUB_ORIGIN: 'https://hub.test',
+    SYTRONIC_HUB_PROFILE_SECRET: 'profile-secret',
+  };
+  const accounts = new Map([
+    [777, { uid: 777, username: 'shared_account', nickname: 'Shared Account', avatar_url: null, linked_microsoft_subject: 'ms:shared' }],
+    [888, { uid: 888, username: 'existing_hub_user', nickname: 'Existing Hub User', avatar_url: null, linked_microsoft_subject: 'ms:new' }],
+    [999, { uid: 999, username: 'late_binder', nickname: 'Late Binder', avatar_url: null, linked_microsoft_subject: null }],
+    [1000, { uid: 1000, username: 'runner_first', nickname: 'Runner First', avatar_url: null, linked_microsoft_subject: null }],
+  ]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = new URL(String(url));
+    if (target.origin !== 'https://hub.test') throw new Error(`Unexpected fetch in identity bridge test: ${url}`);
+    assert.equal(target.pathname === '/api/runner/identity/lookup' || target.pathname === '/api/runner/identity/bind-microsoft', true);
+    assert.equal(init.headers.authorization || init.headers.Authorization, 'Bearer profile-secret');
+    const body = JSON.parse(init.body);
+    let account = null;
+    if (target.pathname === '/api/runner/identity/lookup') {
+      if (body.microsoft_subject) {
+        account = [...accounts.values()].find((item) => item.linked_microsoft_subject === body.microsoft_subject) || null;
+      } else {
+        account = accounts.get(Number(body.uid)) || null;
+      }
+      return new Response(JSON.stringify({ account }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    account = accounts.get(Number(body.uid)) || null;
+    if (!account) return new Response(JSON.stringify({ ok: false, error: 'hub_account_not_found' }), { status: 404 });
+    if (account.linked_microsoft_subject && account.linked_microsoft_subject !== body.microsoft_subject) {
+      return new Response(JSON.stringify({ ok: false, error: 'hub_already_has_different_microsoft' }), { status: 409 });
+    }
+    account.linked_microsoft_subject = body.microsoft_subject;
+    return new Response(JSON.stringify({ ok: true, changed: true, account }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  // A Microsoft sign-in in Runner resolves the Sytronic Account already bound
+  // to the same tid:sub and links the cloud account automatically.
+  const shared = await cloudInternals.resolveMicrosoftCloudUser(env, 'ms:shared', 'Shared MS', 'shared@example.com', now);
+  assert.equal(shared.subject, 'ms:shared');
+  const link777 = db.prepare('SELECT * FROM hub_links WHERE user_id = ?1').get(shared.id);
+  assert.equal(Number(link777.hub_uid), 777);
+  assert.equal(link777.share_playtime, 0);
+  const sharedToken = 'shared-cloud-session';
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, method) VALUES (?1, ?2, ?3, ?4, ?5)')
+    .run(await cloudInternals.digestHex(sharedToken), shared.id, now, '2099-01-01T00:00:00.000Z', 'microsoft');
+  const sharedMe = await (await callWorker(env, '/api/me', { token: sharedToken })).json();
+  assert.equal(sharedMe.hub.linked, true);
+  assert.equal(sharedMe.hub.hub.uid, 777);
+  assert.equal(sharedMe.signInMethod, 'microsoft');
+  assert.equal(sharedMe.microsoftLinked, true);
+
+  // If the Sytronic Account was already linked to a Hub-only cloud user, a
+  // later Microsoft login adopts that existing data instead of creating a
+  // duplicate account.
+  const existingHubOnly = db.prepare(
+    'INSERT INTO users (subject, display_name, email, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)',
+  ).run('hub:888', 'Existing Hub User', 'existing@example.com', now);
+  const existingId = Number(existingHubOnly.lastInsertRowid);
+  db.prepare(
+    `INSERT INTO hub_links (user_id, hub_uid, hub_username, hub_nickname, hub_avatar, share_playtime, share_status, linked_at, updated_at)
+     VALUES (?1, 888, 'existing_hub_user', 'Existing Hub User', '', 0, 0, ?2, ?2)`,
+  ).run(existingId, now);
+  const matched = await cloudInternals.resolveMicrosoftCloudUser(env, 'ms:new', 'New MS Name', 'new@example.com', now);
+  assert.equal(Number(matched.id), existingId);
+  assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(existingId).subject, 'ms:new');
+
+  // Binding Microsoft in Sytronic Account after the cloud link exists is
+  // picked up by the next /api/me refresh without re-signing in.
+  const lateUser = db.prepare(
+    'INSERT INTO users (subject, display_name, email, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)',
+  ).run('hub:999', 'Late Binder', 'late@example.com', now);
+  const lateId = Number(lateUser.lastInsertRowid);
+  db.prepare(
+    `INSERT INTO hub_links (user_id, hub_uid, hub_username, hub_nickname, hub_avatar, share_playtime, share_status, linked_at, updated_at)
+     VALUES (?1, 999, 'late_binder', 'Late Binder', '', 0, 0, ?2, ?2)`,
+  ).run(lateId, now);
+  const lateToken = 'late-cloud-session';
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, method) VALUES (?1, ?2, ?3, ?4, ?5)')
+    .run(await cloudInternals.digestHex(lateToken), lateId, now, '2099-01-01T00:00:00.000Z', 'hub');
+  const beforeBind = await (await callWorker(env, '/api/me', { token: lateToken })).json();
+  assert.equal(beforeBind.microsoftLinked, false);
+  accounts.get(999).linked_microsoft_subject = 'ms:late';
+  const afterBind = await (await callWorker(env, '/api/me', { token: lateToken })).json();
+  assert.equal(afterBind.microsoftLinked, true);
+  assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(lateId).subject, 'ms:late');
+
+  // A Microsoft sign-in from Runner is mirrored into Sytronic Account, and
+  // unlinking Microsoft there clears the mirrored Runner sign-in subject.
+  const pushUser = db.prepare(
+    'INSERT INTO users (subject, display_name, email, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)',
+  ).run('ms:runnerpush', 'Runner First', 'runnerfirst@example.com', now);
+  const pushId = Number(pushUser.lastInsertRowid);
+  db.prepare(
+    `INSERT INTO hub_links (user_id, hub_uid, hub_username, hub_nickname, hub_avatar, share_playtime, share_status, linked_at, updated_at)
+     VALUES (?1, 1000, 'runner_first', 'Runner First', '', 0, 0, ?2, ?2)`,
+  ).run(pushId, now);
+  const profile = { microsoftSubject: '' };
+  const pushed = await cloudInternals.syncHubMicrosoftBinding(env, pushId, 1000, profile, now);
+  assert.equal(pushed, 'ms:runnerpush');
+  assert.equal(profile.microsoftSubject, 'ms:runnerpush');
+  assert.equal(accounts.get(1000).linked_microsoft_subject, 'ms:runnerpush');
+
+  accounts.get(1000).linked_microsoft_subject = null;
+  const wrongSecret = await callWorker(env, '/api/hub/microsoft-binding/released', {
+    method: 'POST', token: 'wrong', body: { hub_uid: 1000, microsoft_subject: 'ms:runnerpush' },
+  });
+  assert.equal(wrongSecret.status, 401);
+  const released = await callWorker(env, '/api/hub/microsoft-binding/released', {
+    method: 'POST', token: 'profile-secret', body: { hub_uid: 1000, microsoft_subject: 'ms:runnerpush' },
+  });
+  assert.equal(released.status, 200);
+  assert.equal((await released.json()).changed, true);
+  assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(pushId).subject, 'hub:1000');
+});

@@ -329,6 +329,160 @@ async function hubUserInfo(env, accessToken) {
   };
 }
 
+function hubIdentityConfig(env) {
+  const origin = String(env.SYTRONIC_HUB_ORIGIN || 'https://account.sytronichub.com').replace(/\/+$/, '');
+  const secret = String(env.SYTRONIC_HUB_PROFILE_SECRET || '').trim();
+  if (!origin || !secret) return null;
+  return { origin, secret };
+}
+
+function normalizeHubIdentity(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const uid = Number(raw.uid);
+  if (!Number.isSafeInteger(uid) || uid <= 0) return null;
+  return {
+    uid,
+    username: normalizeText(raw.username || '', 100),
+    nickname: normalizeText(raw.nickname || raw.username || 'Sytronic Account user', 120) || 'Sytronic Account user',
+    avatar: normalizeText(raw.avatar_url || raw.avatar || '', 500),
+    microsoftSubject: normalizeText(raw.linked_microsoft_subject || '', 220),
+  };
+}
+
+async function hubIdentityCall(env, pathname, payload) {
+  const config = hubIdentityConfig(env);
+  if (!config) return null;
+  try {
+    const response = await fetch(config.origin + pathname, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${config.secret}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'user-agent': 'Sytronic-Runner-Cloud/1',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(2_500),
+    });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHubIdentity(env, query) {
+  const data = await hubIdentityCall(env, '/api/runner/identity/lookup', query);
+  return normalizeHubIdentity(data?.account);
+}
+
+async function bindMicrosoftToHubAccount(env, hubUid, subject) {
+  const data = await hubIdentityCall(env, '/api/runner/identity/bind-microsoft', {
+    uid: hubUid,
+    microsoft_subject: subject,
+  });
+  return data?.ok === true ? normalizeHubIdentity(data.account) : null;
+}
+
+async function adoptMicrosoftSubject(env, userId, subject, now) {
+  const value = normalizeText(subject, 220);
+  if (!value || value.startsWith('hub:')) return false;
+  const owner = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1 AND id <> ?2').bind(value, userId).first();
+  if (owner) return false;
+  const current = await env.DB.prepare('SELECT subject FROM users WHERE id = ?1').bind(userId).first();
+  if (!current) return false;
+  if (String(current.subject || '') === value) return true;
+  await env.DB.prepare('UPDATE users SET subject = ?1, updated_at = ?2 WHERE id = ?3').bind(value, now, userId).run();
+  return true;
+}
+
+async function writeHubIdentityFields(env, userId, account, now) {
+  await env.DB.prepare(
+    'UPDATE hub_links SET hub_username = ?1, hub_nickname = ?2, hub_avatar = ?3, updated_at = ?4 WHERE user_id = ?5',
+  ).bind(account.username, account.nickname, account.avatar, now, userId).run();
+}
+
+async function syncHubMicrosoftBinding(env, userId, hubUid, profile, now) {
+  // A Microsoft binding stored on Sytronic Account is the shared source of
+  // truth. Mirror it onto the Runner cloud user keyed by tid:sub.
+  if (profile.microsoftSubject) {
+    await adoptMicrosoftSubject(env, userId, profile.microsoftSubject, now);
+    return profile.microsoftSubject;
+  }
+  const current = await env.DB.prepare('SELECT subject FROM users WHERE id = ?1').bind(userId).first();
+  const subject = String(current?.subject || '');
+  if (!microsoftLinkedFromSubject(subject)) return '';
+  // A Runner Microsoft login is also proof for Sytronic Account. Link it
+  // before returning to the app so both systems show the same binding.
+  const account = await bindMicrosoftToHubAccount(env, hubUid, subject);
+  if (account?.microsoftSubject) {
+    profile.microsoftSubject = account.microsoftSubject;
+    await adoptMicrosoftSubject(env, userId, account.microsoftSubject, now);
+    return account.microsoftSubject;
+  }
+  return '';
+}
+
+async function reconcileLinkedHubIdentity(env, user) {
+  // Only refresh an existing Sytronic Account link here. Recreating a link
+  // from the Microsoft subject would undo an explicit "unlink account".
+  const link = await env.DB.prepare('SELECT hub_uid FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+  if (!link) return user;
+  const account = await lookupHubIdentity(env, { uid: Number(link.hub_uid) });
+  if (!account || Number(account.uid) !== Number(link.hub_uid)) return user;
+  const now = new Date().toISOString();
+  await writeHubIdentityFields(env, user.id, account, now);
+  if (account.microsoftSubject) await adoptMicrosoftSubject(env, user.id, account.microsoftSubject, now);
+  const refreshed = await env.DB.prepare('SELECT subject FROM users WHERE id = ?1').bind(user.id).first();
+  if (refreshed?.subject) user.subject = refreshed.subject;
+  return user;
+}
+
+async function upsertMicrosoftCloudUser(env, subject, displayName, email, now) {
+  await env.DB.prepare(
+    `INSERT INTO users (subject, display_name, email, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?4)
+     ON CONFLICT(subject) DO UPDATE SET display_name = excluded.display_name, email = excluded.email, updated_at = excluded.updated_at`,
+  )
+    .bind(subject, displayName, email, now)
+    .run();
+  return env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE subject = ?1').bind(subject).first();
+}
+
+async function resolveMicrosoftCloudUser(env, subject, displayName, email, now) {
+  const hubAccount = await lookupHubIdentity(env, { microsoft_subject: subject });
+  let user = null;
+  if (hubAccount) {
+    // This Microsoft identity is already bound to a Sytronic Account.
+    // Prefer the cloud account already linked to that Sytronic Account.
+    const linked = await env.DB.prepare('SELECT user_id FROM hub_links WHERE hub_uid = ?1').bind(hubAccount.uid).first();
+    if (linked) {
+      user = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE id = ?1').bind(linked.user_id).first();
+      if (user) {
+        await adoptMicrosoftSubject(env, user.id, subject, now);
+        await writeHubIdentityFields(env, user.id, hubAccount, now);
+        user = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE id = ?1').bind(user.id).first();
+      }
+    }
+    if (!user) {
+      user = await upsertMicrosoftCloudUser(env, subject, displayName, email, now);
+      if (user) {
+        const existingLink = await env.DB.prepare('SELECT hub_uid FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+        if (!existingLink) {
+          await env.DB.prepare(
+            `INSERT INTO hub_links
+              (user_id, hub_uid, hub_username, hub_nickname, hub_avatar, share_playtime, share_status, linked_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6, ?6)`,
+          ).bind(user.id, hubAccount.uid, hubAccount.username, hubAccount.nickname, hubAccount.avatar, now).run();
+        }
+      }
+    }
+  }
+  if (!user) user = await upsertMicrosoftCloudUser(env, subject, displayName, email, now);
+  return user;
+}
+
 async function handleHubOAuthCallback(request, env) {
   const url = new URL(request.url);
   const state = normalizeText(url.searchParams.get('state'), 300);
@@ -414,6 +568,7 @@ async function handleHubOAuthCallback(request, env) {
     } else {
       throw new HttpError(400, 'Unknown Sytronic Hub connection mode.');
     }
+    await syncHubMicrosoftBinding(env, effectiveUserId, hubUid, profile, now);
     await env.DB.prepare(
       "UPDATE hub_oauth_states SET status = 'completed', error = NULL, user_id = ?1, hub_uid = ?2 WHERE state = ?3",
     ).bind(effectiveUserId, hubUid, state).run();
@@ -549,6 +704,7 @@ function backupMeta(row) {
 }
 
 async function summary(env, user) {
+  await reconcileLinkedHubIdentity(env, user);
   const gamesQuery = await env.DB.prepare(
     `SELECT profile_id AS profileId, game_name AS gameName,
             SUM(duration_seconds) AS totalSeconds, COUNT(*) AS sessions,
@@ -672,14 +828,7 @@ async function handle(request, env) {
     const email = normalizeText(claims.email || claims.preferred_username || '', 254);
     const now = new Date();
     const nowIso = now.toISOString();
-    await env.DB.prepare(
-      `INSERT INTO users (subject, display_name, email, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?4)
-       ON CONFLICT(subject) DO UPDATE SET display_name = excluded.display_name, email = excluded.email, updated_at = excluded.updated_at`,
-    )
-      .bind(subject, displayName, email, nowIso)
-      .run();
-    const user = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE subject = ?1').bind(subject).first();
+    const user = await resolveMicrosoftCloudUser(env, subject, displayName, email, nowIso);
     const session = await createCloudSession(env, user.id, 'microsoft');
     return json({
       token: session.token,
@@ -720,6 +869,30 @@ async function handle(request, env) {
     const hubUid = Number(rawUid);
     if (!Number.isSafeInteger(hubUid) || hubUid <= 0) throw new HttpError(404, 'Sytronic Hub profile not found.');
     return json(await sharedHubProfile(env, hubUid));
+  }
+  if (path === '/api/hub/microsoft-binding/released') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    await verifyHubProfileSecret(request, env);
+    const body = await readJson(request, 4_096);
+    const hubUid = Number(body.hub_uid);
+    const subject = normalizeText(body.microsoft_subject, 220);
+    if (!Number.isSafeInteger(hubUid) || hubUid <= 0 || !subject) {
+      throw new HttpError(400, 'A valid Sytronic Account and Microsoft subject are required.');
+    }
+    const link = await env.DB.prepare('SELECT user_id FROM hub_links WHERE hub_uid = ?1').bind(hubUid).first();
+    if (!link) return json({ ok: true, changed: false });
+    const user = await env.DB.prepare('SELECT id, subject FROM users WHERE id = ?1').bind(link.user_id).first();
+    let changed = false;
+    if (user && String(user.subject || '') === subject) {
+      const fallback = `hub:${hubUid}`;
+      const owner = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1 AND id <> ?2').bind(fallback, user.id).first();
+      if (!owner) {
+        await env.DB.prepare('UPDATE users SET subject = ?1, updated_at = ?2 WHERE id = ?3')
+          .bind(fallback, new Date().toISOString(), user.id).run();
+        changed = true;
+      }
+    }
+    return json({ ok: true, changed });
   }
 
   const auth = await currentSession(request, env);
@@ -871,4 +1044,6 @@ export const cloudInternals = {
   hubAuthorizeUrl,
   emptyHubSummary,
   escapeHtml,
+  resolveMicrosoftCloudUser,
+  syncHubMicrosoftBinding,
 };
