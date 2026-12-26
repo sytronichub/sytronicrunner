@@ -945,6 +945,59 @@ async function pollMicrosoftDeviceAuth(env, deviceCode) {
   return { status: 'success', claims };
 }
 
+function webMicrosoftRedirectUri(env) {
+  return String(
+    env.SYTRONIC_WEB_MICROSOFT_REDIRECT_URI || 'https://account.sytronichub.com/oauth/complete/microsoft/',
+  ).trim();
+}
+
+function webMicrosoftConfig(env) {
+  if (!env.MICROSOFT_CLIENT_ID) throw new HttpError(503, 'Microsoft sign-in is not configured.');
+  const tenant = String(env.SYTRONIC_MICROSOFT_TENANT || 'common').trim() || 'common';
+  return {
+    clientId: String(env.MICROSOFT_CLIENT_ID),
+    tenant,
+    redirectUri: webMicrosoftRedirectUri(env),
+    scope: 'openid profile email',
+  };
+}
+
+async function exchangeWebMicrosoftCode(env, code, codeVerifier) {
+  if (!env.MICROSOFT_CLIENT_ID) throw new HttpError(503, 'Microsoft sign-in is not configured.');
+  let response;
+  try {
+    response = await fetch(`https://login.microsoftonline.com/${microsoftTenant(env)}/oauth2/v2.0/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'Sytronic-Runner-Web/1',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: env.MICROSOFT_CLIENT_ID,
+        code,
+        redirect_uri: webMicrosoftRedirectUri(env),
+        code_verifier: codeVerifier,
+        scope: 'openid profile email',
+      }).toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new HttpError(502, 'Could not reach Microsoft sign-in. Try again shortly.');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.id_token) {
+    throw new HttpError(400, data.error_description || data.error || 'Microsoft OAuth sign-in failed.');
+  }
+  try {
+    return await verifyMicrosoftIdToken(data.id_token, env);
+  } catch (tokenError) {
+    if (tokenError instanceof HttpError && tokenError.status === 401) throw new HttpError(400, tokenError.message);
+    throw tokenError;
+  }
+}
+
 async function finishWebMicrosoftAuth(request, env, mode, claims) {
   const subject = `${claims.tid}:${claims.sub}`;
   const nowIso = new Date().toISOString();
@@ -1011,6 +1064,21 @@ async function handle(request, env) {
     const result = await pollMicrosoftDeviceAuth(env, deviceCode);
     if (result.status !== 'success') return json(result);
     return json(await finishWebMicrosoftAuth(request, env, body.mode, result.claims));
+  }
+  if (path === '/api/web/auth/microsoft/config') {
+    if (method !== 'GET') return methodNotAllowed(['GET']);
+    return json(webMicrosoftConfig(env));
+  }
+  if (path === '/api/web/auth/microsoft/exchange') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    const body = await readJson(request, 16_384);
+    const code = normalizeText(body.code, 4_096);
+    const codeVerifier = normalizeText(body.codeVerifier, 200);
+    if (!code || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier)) {
+      throw new HttpError(400, 'A valid Microsoft authorization code and PKCE verifier are required.');
+    }
+    const claims = await exchangeWebMicrosoftCode(env, code, codeVerifier);
+    return json(await finishWebMicrosoftAuth(request, env, body.mode === 'link' ? 'link' : 'login', claims));
   }
   if (path === '/api/auth/logout') {
     if (method !== 'POST') return methodNotAllowed(['POST']);

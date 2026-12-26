@@ -11,8 +11,9 @@ Sytronic Runner ships with its own Microsoft Entra application registration so M
 - **Authority used by the app:** `https://login.microsoftonline.com/common/oauth2/v2.0`
 - **Allow public client flows:** enabled (device-code flow is a public client flow)
 - **Consent permissions:** Xbox Live sign-in (`XboxLive.signin`, shown as Xbox Live profile info and services) and `offline_access`
+- **Registered redirect URI:** `https://account.sytronichub.com/oauth/complete/microsoft/` — shared by Sytronic Hub Microsoft sign-in and Runner Web's OAuth authorization-code + PKCE flow. The Syhub callback relays `runnerweb.` states to the Runner website without consuming the PKCE flow.
 
-The app uses the Microsoft identity platform v2 device-code and token endpoints. The registration is a public client with no client secret. The client ID is not a secret; it is embedded in the launcher source.
+The desktop app uses the Microsoft identity platform v2 device-code and token endpoints. The Runner Web account console uses the authorization-code + PKCE flow with the registered account callback URI, so Web users never enter a device code. The registration is a public client with no client secret. The client ID is not a secret; it is embedded in the launcher source.
 
 ## Fork / self-hosted registration (optional)
 

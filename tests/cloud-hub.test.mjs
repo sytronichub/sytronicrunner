@@ -431,7 +431,10 @@ test('Microsoft identity binding is shared between Sytronic Account and Runner C
 
 test('Runner web console can sign in through Microsoft with CORS enabled', async () => {
   const { db, DB } = makeD1();
-  const env = { DB, SESSION_DAYS: '30', MICROSOFT_CLIENT_ID: 'client-web' };
+  const env = {
+    DB, SESSION_DAYS: '30', MICROSOFT_CLIENT_ID: 'client-web',
+    SYTRONIC_WEB_MICROSOFT_REDIRECT_URI: 'https://account.sytronichub.com/oauth/complete/microsoft/',
+  };
   const origin = 'https://runner.sytronichub.com';
   const preflight = await worker.fetch(new Request('https://cloud.test/api/me', {
     method: 'OPTIONS',
@@ -470,8 +473,15 @@ test('Runner web console can sign in through Microsoft with CORS enabled', async
       }), { status: 200 });
     }
     if (target.endsWith('/oauth2/v2.0/token')) {
-      tokenPolls += 1;
       const form = new URLSearchParams(init.body);
+      if (form.get('grant_type') === 'authorization_code') {
+        assert.equal(form.get('client_id'), 'client-web');
+        assert.equal(form.get('code'), 'auth-code');
+        assert.equal(form.get('redirect_uri'), 'https://account.sytronichub.com/oauth/complete/microsoft/');
+        assert.match(form.get('code_verifier') || '', /^[A-Za-z0-9._~-]{43,128}$/);
+        return new Response(JSON.stringify({ id_token: 'not-a-jwt' }), { status: 200 });
+      }
+      tokenPolls += 1;
       assert.equal(form.get('client_id'), 'client-web');
       assert.equal(form.get('device_code'), 'device-web');
       return new Response(JSON.stringify({ error: 'authorization_pending' }), { status: 400 });
@@ -479,6 +489,22 @@ test('Runner web console can sign in through Microsoft with CORS enabled', async
     throw new Error(`Unexpected web Microsoft auth fetch: ${target}`);
   };
   try {
+    const configResponse = await callWorker(env, '/api/web/auth/microsoft/config');
+    assert.equal(configResponse.status, 200);
+    const config = await configResponse.json();
+    assert.equal(config.clientId, 'client-web');
+    assert.equal(config.tenant, 'common');
+    assert.equal(config.redirectUri, 'https://account.sytronichub.com/oauth/complete/microsoft/');
+    assert.equal(config.scope, 'openid profile email');
+    const badVerifier = await callWorker(env, '/api/web/auth/microsoft/exchange', {
+      method: 'POST', body: { code: 'auth-code', codeVerifier: 'too-short', mode: 'login' },
+    });
+    assert.equal(badVerifier.status, 400);
+    const exchanged = await callWorker(env, '/api/web/auth/microsoft/exchange', {
+      method: 'POST', body: { code: 'auth-code', codeVerifier: 'a'.repeat(48), mode: 'login' },
+    });
+    assert.equal(exchanged.status, 400);
+    assert.match((await exchanged.json()).error, /valid ID token/);
     const startedResponse = await callWorker(env, '/api/web/auth/microsoft/start', {
       method: 'POST', body: { mode: 'login' },
     });

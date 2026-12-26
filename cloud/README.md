@@ -73,8 +73,10 @@ to `https://account.sytronichub.com`; `SYTRONIC_HUB_REDIRECT_URI` is already in
 | --- | --- | --- |
 | GET | `/api/health` | readiness check |
 | POST | `/api/auth/microsoft` | verify a Microsoft ID token and issue an app session |
-| POST | `/api/web/auth/microsoft/start` | start a Microsoft device-code sign-in/link for the browser console |
-| POST | `/api/web/auth/microsoft/poll` | exchange a completed device code for a browser session or linked Microsoft identity |
+| GET | `/api/web/auth/microsoft/config` | public client ID, authority tenant and registered redirect URI for browser OAuth + PKCE |
+| POST | `/api/web/auth/microsoft/exchange` | exchange a Microsoft OAuth authorization code + PKCE verifier for a browser session or linked Microsoft identity |
+| POST | `/api/web/auth/microsoft/start` | legacy device-code start endpoint (the Web console no longer uses it) |
+| POST | `/api/web/auth/microsoft/poll` | legacy device-code polling endpoint (the Web console no longer uses it) |
 | POST | `/api/auth/logout` | revoke the current session |
 | GET | `/api/me` | current user, aggregate playtime and backup metadata |
 | POST | `/api/play-sessions` | idempotent upload of completed play sessions |
@@ -103,3 +105,12 @@ the same authenticated API. CORS is allowed only for origins listed in the
 optional comma-separated `SYTRONIC_WEB_ORIGINS` Worker variable (default:
 `https://runner.sytronichub.com`). Browser sessions are stored in that browser's
 `localStorage` and can be revoked with `/api/auth/logout`.
+
+The browser Microsoft flow uses the public-client authorization-code flow with
+PKCE. Its redirect URI is `SYTRONIC_WEB_MICROSOFT_REDIRECT_URI`, defaulting to
+`https://account.sytronichub.com/oauth/complete/microsoft/` — the existing
+Microsoft Entra callback already registered for Sytronic Hub. Runner Web sends
+state values prefixed with `runnerweb.`; Syhub's Microsoft social callback
+relays those authorization responses to `https://runner.sytronichub.com/account/`
+without consuming them, and Runner Web validates its own state in
+`sessionStorage` before exchanging the code with this Worker.
