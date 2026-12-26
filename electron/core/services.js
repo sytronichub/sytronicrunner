@@ -90,6 +90,8 @@ export class RunnerService extends EventEmitter {
           user: null,
           expiresAt: null,
           hub: { linked: false, hub: null, sharing: { playtime: false, status: false }, linkedAt: null },
+          signInMethod: null,
+          microsoftLinked: null,
         },
         playtime: this.playtime?.getPublicState() || { totalSeconds: 0, games: [], active: [], pendingCount: 0 },
       },

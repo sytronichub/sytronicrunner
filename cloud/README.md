@@ -7,6 +7,8 @@ Cloudflare Workers Free + D1 Free backend for the optional Sytronic account.
 - Microsoft `sub` / `tid`, display name and optional email from the Microsoft ID token;
 - SHA-256 hashes of opaque app session tokens (never the raw token);
 - completed play sessions: profile id, game name, start/end and duration;
+- per-session sign-in method (`microsoft` or `hub`) and the account's linked
+  Microsoft / Sytronic Hub binding state for the Account page;
 - **text configuration backups**: profiles, settings and the active profile id.
 - an optional Sytronic Hub link: Hub UID/username/nickname/avatar snapshot and
   two independent sharing switches (total playtime; currently playing);

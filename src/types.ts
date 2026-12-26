@@ -145,6 +145,8 @@ export interface CloudAccountState {
   user: CloudUser | null;
   expiresAt: string | null;
   hub: CloudHubSummary;
+  signInMethod: 'microsoft' | 'hub' | null;
+  microsoftLinked: boolean | null;
 }
 
 export interface CloudHubAccount {
@@ -169,7 +171,15 @@ export interface CloudHubAuthStart {
 export type CloudHubAuthPoll =
   | { status: 'pending' | 'expired' }
   | { status: 'error'; error: string }
-  | { status: 'success'; token?: string; expiresAt?: string; user?: CloudUser; hub: CloudHubSummary };
+  | {
+      status: 'success';
+      token?: string;
+      expiresAt?: string;
+      user?: CloudUser;
+      hub: CloudHubSummary;
+      signInMethod?: 'hub' | 'microsoft';
+      microsoftLinked?: boolean;
+    };
 
 export interface CloudLoginPrompt {
   userCode: string;
@@ -206,6 +216,8 @@ export interface CloudOverview {
   };
   backups: CloudBackupSummary[];
   hub: CloudHubSummary;
+  signInMethod: 'microsoft' | 'hub';
+  microsoftLinked: boolean;
 }
 
 export interface PlaytimeActive {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Cloud,
   Copy,
   ExternalLink,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   Trash2,
   Unlink,
+  User,
   X,
 } from 'lucide-react';
 import { useApp } from '../app-context';
@@ -18,18 +20,25 @@ import { PageHead } from '../components/PageHead';
 import { Spinner } from '../components/ui';
 import { formatBytes, formatDate } from '../lib/format';
 import type { CloudBackupSummary, CloudLoginPrompt, CloudOverview } from '../types';
+import { gameDisplayLabel } from '../../shared/game-display.js';
 
 function durationParts(seconds: number) {
   const value = Math.max(0, Math.round(Number(seconds) || 0));
   return { hours: Math.floor(value / 3600), minutes: Math.floor((value % 3600) / 60) };
 }
 
-export function CloudPage() {
+export function AccountPage() {
   const app = useApp();
   const { t } = app;
   const cloud = app.data.runtime.cloud;
   const playtime = app.data.runtime.playtime;
   const hub = cloud.hub || { linked: false, hub: null, sharing: { playtime: false, status: false }, linkedAt: null };
+  const labelGame = (profileId: string, fallbackName: string) =>
+    gameDisplayLabel(
+      app.data.workspace.profiles.find((profile) => profile.id === profileId),
+      app.data.presets,
+      fallbackName,
+    );
   const [prompt, setPrompt] = useState<CloudLoginPrompt | null>(null);
   const [hubFlow, setHubFlow] = useState<{ pollToken: string; expiresAt: string; mode: 'login' | 'link' } | null>(null);
   const [hubBusy, setHubBusy] = useState<'login' | 'link' | 'sharing' | 'unlink' | null>(null);
@@ -327,11 +336,13 @@ export function CloudPage() {
   const localGames = [...playtime.games].sort((left, right) => right.totalSeconds - left.totalSeconds);
   const localTotal = durationParts(playtime.totalSeconds);
   const cloudTotal = durationParts(overview?.playtime.totalSeconds || 0);
+  const signInMethod = cloud.signInMethod || overview?.signInMethod || null;
+  const microsoftLinked = cloud.microsoftLinked ?? overview?.microsoftLinked ?? false;
 
   const playtimeCard = (
     <section className="panel cloud-card cloud-playtime-card">
       <div className="cloud-card-heading">
-        <span className="cloud-card-icon"><Cloud size={18} /></span>
+        <span className="cloud-card-icon"><Clock size={18} /></span>
         <div>
           <h2>{t('cloud.playtimeTitle')}</h2>
           <p>{t(cloud.signedIn ? 'cloud.playtimeCloudHint' : 'cloud.playtimeLocalHint')}</p>
@@ -347,7 +358,7 @@ export function CloudPage() {
             return (
               <div className="cloud-active-row" key={session.profileId}>
                 <span className="status-dot status-dot--orange status-dot--pulse" />
-                <strong>{session.gameName}</strong>
+                <strong>{labelGame(session.profileId, session.gameName)}</strong>
                 <span>{minutes < 1 ? t('cloud.sessionJustStarted') : t('cloud.sessionDuration', { minutes })}</span>
               </div>
             );
@@ -374,7 +385,7 @@ export function CloudPage() {
           <strong>{t('cloud.byGame')}</strong>
           {localGames.map((game) => (
             <div className="cloud-game-row" key={game.profileId}>
-              <span>{game.gameName}</span>
+              <span>{labelGame(game.profileId, game.gameName)}</span>
               <span>{t('cloud.totalDuration', durationParts(game.totalSeconds))}</span>
             </div>
           ))}
@@ -386,7 +397,7 @@ export function CloudPage() {
   );
 
   return (
-    <div className="page page--cloud">
+    <div className="page page--account">
       <PageHead title={t('cloud.title')} subtitle={t('cloud.subtitle')} />
       {error ? <div className="cloud-error form-error" role="alert">{error}</div> : null}
       {hubFlow ? (
@@ -406,7 +417,7 @@ export function CloudPage() {
       {!cloud.signedIn ? (
         <div className="cloud-grid cloud-grid--signed-out">
           <section className="panel cloud-card cloud-signin-card">
-            <span className="cloud-hero-icon"><Cloud size={26} /></span>
+            <span className="cloud-hero-icon"><User size={26} /></span>
             <h2>{t('cloud.signInTitle')}</h2>
             <p className="settings-intro">{t('cloud.signInBody')}</p>
             {!prompt ? (
@@ -448,10 +459,19 @@ export function CloudPage() {
         </div>
       ) : (
         <>
-          <section className="panel cloud-account-panel">
+          <section className="panel cloud-account-panel cloud-account-hero">
             <div className="cloud-account-identity">
-              <span className="cloud-avatar">{(cloud.user?.displayName || 'S').slice(0, 1).toUpperCase()}</span>
-              <div>
+              <span className="cloud-avatar cloud-avatar--lg">{(cloud.user?.displayName || 'S').slice(0, 1).toUpperCase()}</span>
+              <div className="cloud-account-copy">
+                <div className="cloud-account-caption-row">
+                  <span className="cloud-account-caption">{t('cloud.accountCaption')}</span>
+                  {signInMethod ? (
+                    <span className={`cloud-login-method cloud-login-method--${signInMethod}`}>
+                      {signInMethod === 'hub' ? <Link2 size={11} /> : <LogIn size={11} />}
+                      <span>{t(signInMethod === 'hub' ? 'cloud.loginMethodHub' : 'cloud.loginMethodMicrosoft')}</span>
+                    </span>
+                  ) : null}
+                </div>
                 <h2>{cloud.user?.displayName || t('cloud.accountTitle')}</h2>
                 <p>{cloud.user?.email || t('cloud.accountHint')}</p>
               </div>
@@ -465,6 +485,43 @@ export function CloudPage() {
                 <LogOut size={14} />
                 <span>{t('cloud.signOut')}</span>
               </button>
+            </div>
+          </section>
+          <section className="panel cloud-binding-panel">
+            <div className="cloud-binding-heading">
+              <span className="cloud-card-icon"><Link2 size={18} /></span>
+              <div>
+                <h2>{t('cloud.bindingTitle')}</h2>
+                <p>{t('cloud.bindingHint')}</p>
+              </div>
+            </div>
+            <div className="cloud-binding-list">
+              <div className="cloud-binding-row">
+                <div className="cloud-binding-provider">
+                  <span className="cloud-provider-mark">MS</span>
+                  <div>
+                    <strong>Microsoft</strong>
+                    {microsoftLinked && cloud.user?.email ? <span>{cloud.user.email}</span> : null}
+                  </div>
+                </div>
+                <span className={`cloud-binding-state${microsoftLinked ? ' is-linked' : ''}`}>
+                  {microsoftLinked ? <Check size={12} /> : null}
+                  {t(microsoftLinked ? 'cloud.bindingConnected' : 'cloud.bindingNotConnected')}
+                </span>
+              </div>
+              <div className="cloud-binding-row">
+                <div className="cloud-binding-provider">
+                  <span className="cloud-provider-mark cloud-provider-mark--hub"><Link2 size={14} /></span>
+                  <div>
+                    <strong>Sytronic Hub</strong>
+                    {hub.linked && hub.hub ? <span>@{hub.hub.username} · UID {hub.hub.uid}</span> : null}
+                  </div>
+                </div>
+                <span className={`cloud-binding-state${hub.linked ? ' is-linked' : ''}`}>
+                  {hub.linked ? <Check size={12} /> : null}
+                  {t(hub.linked ? 'cloud.bindingConnected' : 'cloud.bindingNotConnected')}
+                </span>
+              </div>
             </div>
           </section>
           <section className="panel cloud-hub-panel">

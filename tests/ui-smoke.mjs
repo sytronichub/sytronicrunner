@@ -320,10 +320,10 @@ try {
   assert.equal(afterBatch.workspace.profiles.length, 1);
   assert.equal(afterBatch.workspace.profiles[0].name, 'Starlit Echo');
 
-  // 6c. Cloud remains optional; local playtime is recorded without signing in.
-  await page.locator('.sidebar-footer .cloud-link').click();
-  await page.waitForSelector('.page--cloud');
-  assert.match(await page.locator('.page--cloud').innerText(), /Cloud & backup/);
+  // 6c. The Account page keeps cloud features optional; local playtime needs no sign-in.
+  await page.locator('.sidebar-footer .account-link').click();
+  await page.waitForSelector('.page--account');
+  assert.match(await page.locator('.page--account').innerText(), /Account management/);
   assert.equal(await page.getByRole('button', { name: 'Sign in with Microsoft' }).count(), 1);
   assert.equal(await page.locator('#cloud-hub-sign-in').count(), 1);
   assert.equal(await page.locator('.cloud-playtime-card').count(), 1);

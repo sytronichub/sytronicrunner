@@ -114,6 +114,8 @@ export class CloudAccountManager {
       user: this.state?.user || null,
       expiresAt: this.state?.expiresAt || null,
       hub: this.state?.hub || emptyHubSummary(),
+      signInMethod: this.state?.signInMethod || null,
+      microsoftLinked: this.state?.microsoftLinked ?? null,
     };
   }
 
@@ -174,7 +176,14 @@ export class CloudAccountManager {
       auth: false,
     });
     if (!session?.token || !session?.user?.id) throw new Error('Sytronic Cloud did not return a session.');
-    this.state = { token: session.token, expiresAt: session.expiresAt, user: session.user, hub: session.hub || emptyHubSummary() };
+    this.state = {
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: session.user,
+      hub: session.hub || emptyHubSummary(),
+      signInMethod: session.signInMethod || 'microsoft',
+      microsoftLinked: session.microsoftLinked ?? true,
+    };
     this.save();
     this.changed();
     return { status: 'success', account: session.user };
@@ -222,8 +231,10 @@ export class CloudAccountManager {
 
   async getOverview() {
     const result = await this.request('/api/me');
-    if (this.state && result?.hub) {
-      this.state.hub = result.hub;
+    if (this.state && result) {
+      if (result.hub) this.state.hub = result.hub;
+      if (result.signInMethod) this.state.signInMethod = result.signInMethod;
+      if (typeof result.microsoftLinked === 'boolean') this.state.microsoftLinked = result.microsoftLinked;
       this.save();
       this.changed();
     }
@@ -256,6 +267,8 @@ export class CloudAccountManager {
         expiresAt: result.expiresAt,
         user: result.user,
         hub: result.hub || emptyHubSummary(),
+        signInMethod: result.signInMethod || 'hub',
+        microsoftLinked: result.microsoftLinked ?? false,
       };
       this.save();
       this.changed();

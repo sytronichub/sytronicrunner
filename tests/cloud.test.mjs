@@ -242,4 +242,15 @@ test('Sytronic Hub login flow stores the returned cloud session and does not req
   assert.equal(manager.getPublicState().signedIn, true);
   assert.equal(manager.getPublicState().user.displayName, 'Hub Tester');
   assert.equal(manager.getPublicState().hub.hub.uid, 77);
+  assert.equal(manager.getPublicState().signInMethod, 'hub');
+});
+
+test('game display labels combine the profile name, real game name and optional region', async () => {
+  const { gameDisplayLabel } = await import('../shared/game-display.js');
+  const presets = [{ id: 'starrail', name: 'Honkai: Star Rail' }];
+  assert.equal(gameDisplayLabel({ name: '崩铁CN', presetId: 'starrail', edition: 'cn' }, presets), '崩铁CN（Honkai: Star Rail (CN)）');
+  assert.equal(gameDisplayLabel({ name: '星铁国际', presetId: 'starrail', edition: 'global' }, presets), '星铁国际（Honkai: Star Rail (Global)）');
+  assert.equal(gameDisplayLabel({ name: '星铁', presetId: 'starrail', edition: 'unspecified' }, presets), '星铁（Honkai: Star Rail）');
+  assert.equal(gameDisplayLabel({ name: 'Honkai: Star Rail', presetId: 'starrail', edition: 'unspecified' }, presets), 'Honkai: Star Rail');
+  assert.equal(gameDisplayLabel({ name: 'Custom', presetId: 'custom', edition: 'cn' }, presets), 'Custom');
 });

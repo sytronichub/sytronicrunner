@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleAlert,
-  Cloud,
   Copy,
   Gamepad2,
   Info,
@@ -277,11 +276,11 @@ export function Sidebar() {
       <div className="sidebar-footer">
         <button
           type="button"
-          className={`nav-item nav-item--footer cloud-link ${page === 'cloud' ? 'is-active' : ''}`}
+          className={`nav-item nav-item--footer account-link ${page === 'cloud' ? 'is-active' : ''}`}
           aria-current={page === 'cloud' ? 'page' : undefined}
           onClick={() => setPage('cloud')}
         >
-          <Cloud size={16} strokeWidth={1.8} />
+          <User size={16} strokeWidth={1.8} />
           <span>{t('nav.cloud')}</span>
         </button>
         <button

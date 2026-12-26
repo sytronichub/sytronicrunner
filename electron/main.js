@@ -21,6 +21,8 @@ import { PlaytimeTracker } from './core/playtime.js';
 import { detectAnimeLoader } from './core/anime-detect.js';
 import { downloadJavaRuntime, downloadMinecraftVersion, ensureAuthlibInjector, fetchMinecraftManifest, installMinecraftLoader, MINECRAFT_LOADERS } from './core/minecraft-downloader.js';
 import { effectiveLanguage, resolveLanguage, translate } from '../shared/i18n.js';
+import { PRESETS } from './core/presets.js';
+import { gameDisplayLabel } from '../shared/game-display.js';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -468,9 +470,16 @@ async function syncCloudPresence() {
   const active = playtimeTracker.getPublicState().active[0] || null;
   presenceSyncInFlight = true;
   try {
+    const profile = active
+      ? service.store.state.profiles.find((item) => item.id === active.profileId)
+      : null;
     await cloudAuth.syncPresence(
       active
-        ? { profileId: active.profileId, gameName: active.gameName, startedAt: active.startedAt }
+        ? {
+            profileId: active.profileId,
+            gameName: gameDisplayLabel(profile, PRESETS, active.gameName),
+            startedAt: active.startedAt,
+          }
         : null,
     );
   } catch {

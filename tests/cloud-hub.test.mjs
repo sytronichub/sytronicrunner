@@ -37,7 +37,7 @@ class Statement {
 
 function makeD1() {
   const db = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial.sql', '0002_hub_sso.sql']) {
+  for (const name of ['0001_initial.sql', '0002_hub_sso.sql', '0003_session_auth_method.sql']) {
     db.exec(fs.readFileSync(path.join(root, 'cloud', 'migrations', name), 'utf8'));
   }
   return {
@@ -127,6 +127,8 @@ test('Worker links Hub OAuth, shares opted-in stats/presence by hub UID, and sup
 
   const before = await (await callWorker(env, '/api/me', { token: cloudToken })).json();
   assert.equal(before.hub.linked, false);
+  assert.equal(before.signInMethod, 'microsoft');
+  assert.equal(before.microsoftLinked, true);
 
   const linkStartResponse = await callWorker(env, '/api/hub/auth/start', { method: 'POST', token: cloudToken, body: { mode: 'link' } });
   assert.equal(linkStartResponse.status, 200);
@@ -204,12 +206,16 @@ test('Worker links Hub OAuth, shares opted-in stats/presence by hub UID, and sup
   assert.equal(loginCallback.status, 200);
   const loginResult = await (await callWorker(env, '/api/hub/auth/poll', { method: 'POST', body: { pollToken: loginStart.pollToken } })).json();
   assert.equal(loginResult.status, 'success');
+  assert.equal(loginResult.signInMethod, 'hub');
+  assert.equal(loginResult.microsoftLinked, false);
   assert.equal(loginResult.user.displayName, 'Hub Login Tester');
   assert.equal(loginResult.hub.hub.uid, 5151);
   assert.equal(typeof loginResult.token, 'string');
   const loginMe = await (await callWorker(env, '/api/me', { token: loginResult.token })).json();
   assert.equal(loginMe.user.displayName, 'Hub Login Tester');
   assert.equal(loginMe.hub.linked, true);
+  assert.equal(loginMe.signInMethod, 'hub');
+  assert.equal(loginMe.microsoftLinked, false);
   assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(loginMe.user.id).subject, 'hub:5151');
 
   const deleteAccount = await callWorker(env, '/api/account', { method: 'DELETE', token: loginResult.token });
@@ -240,7 +246,32 @@ test('Worker links Hub OAuth, shares opted-in stats/presence by hub UID, and sup
   assert.equal(matchedResult.hub.hub.uid, 6060);
   const matchedMe = await (await callWorker(env, '/api/me', { token: matchedResult.token })).json();
   assert.equal(matchedMe.playtime.totalSeconds, 150);
+  assert.equal(matchedMe.signInMethod, 'hub');
+  assert.equal(matchedMe.microsoftLinked, true);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users WHERE id = ?1').get(aliceId).count, 1);
+
+  // A brand-new Hub login with a linked Microsoft identity uses that subject
+  // as the cloud account key, so later Microsoft sign-in reaches the same data.
+  hubProfile = {
+    uid: 7070,
+    username: 'new_hub_user',
+    nickname: 'New Hub User',
+    avatar: null,
+    email: 'new-hub@example.com',
+    linked_microsoft_subject: 'tenant-new:subject-new',
+  };
+  const newStart = await (await callWorker(env, '/api/hub/auth/start', { method: 'POST', body: { mode: 'login' } })).json();
+  const newState = new URL(newStart.authorizeUrl).searchParams.get('state');
+  const newCallback = await worker.fetch(
+    new Request(`https://cloud.test/api/hub/oauth/callback?code=new-code&state=${newState}`),
+    env,
+  );
+  assert.equal(newCallback.status, 200);
+  const newResult = await (await callWorker(env, '/api/hub/auth/poll', { method: 'POST', body: { pollToken: newStart.pollToken } })).json();
+  assert.equal(newResult.status, 'success');
+  assert.equal(newResult.microsoftLinked, true);
+  assert.notEqual(newResult.user.id, aliceId);
+  assert.equal(db.prepare('SELECT subject FROM users WHERE id = ?1').get(newResult.user.id).subject, 'tenant-new:subject-new');
 
   const invalidCallback = await worker.fetch(new Request('https://cloud.test/api/hub/oauth/callback?code=x&state=missing'), env);
   assert.equal(invalidCallback.status, 400);

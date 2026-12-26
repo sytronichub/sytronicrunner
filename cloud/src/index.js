@@ -146,7 +146,7 @@ async function currentSession(request, env) {
   if (!token) throw new HttpError(401, 'Sign in to Sytronic Cloud first.');
   const tokenHash = await digestHex(token);
   const row = await env.DB.prepare(
-    `SELECT sessions.token_hash, sessions.expires_at,
+    `SELECT sessions.token_hash, sessions.expires_at, sessions.method AS auth_method,
             users.id, users.subject, users.display_name, users.email
        FROM sessions JOIN users ON users.id = sessions.user_id
       WHERE sessions.token_hash = ?1 AND sessions.expires_at > ?2`,
@@ -157,14 +157,14 @@ async function currentSession(request, env) {
   return { tokenHash, user: row };
 }
 
-async function createCloudSession(env, userId) {
+async function createCloudSession(env, userId, method = 'microsoft') {
   const token = randomToken(32);
   const tokenHash = await digestHex(token);
   const now = new Date();
   const days = Math.max(1, Math.min(180, Number(env.SESSION_DAYS) || 30));
   const expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)')
-    .bind(tokenHash, userId, now.toISOString(), expiresAt)
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, method) VALUES (?1, ?2, ?3, ?4, ?5)')
+    .bind(tokenHash, userId, now.toISOString(), expiresAt, method === 'hub' ? 'hub' : 'microsoft')
     .run();
   await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?1').bind(now.toISOString()).run();
   return { token, expiresAt };
@@ -176,6 +176,11 @@ function userJson(row) {
     displayName: row.display_name,
     email: row.email || '',
   };
+}
+
+function microsoftLinkedFromSubject(subject) {
+  const value = String(subject || '');
+  return Boolean(value) && !value.startsWith('hub:');
 }
 
 function emptyHubSummary() {
@@ -367,6 +372,17 @@ async function handleHubOAuthCallback(request, env) {
       const existingLink = await env.DB.prepare('SELECT * FROM hub_links WHERE hub_uid = ?1').bind(hubUid).first();
       if (existingLink) {
         effectiveUserId = Number(existingLink.user_id);
+        if (profile.microsoftSubject) {
+          const currentUser = await env.DB.prepare('SELECT subject FROM users WHERE id = ?1').bind(effectiveUserId).first();
+          if (currentUser && String(currentUser.subject).startsWith('hub:')) {
+            const otherUser = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1 AND id <> ?2')
+              .bind(profile.microsoftSubject, effectiveUserId).first();
+            if (!otherUser) {
+              await env.DB.prepare('UPDATE users SET subject = ?1, updated_at = ?2 WHERE id = ?3')
+                .bind(profile.microsoftSubject, now, effectiveUserId).run();
+            }
+          }
+        }
         await env.DB.prepare(
           'UPDATE hub_links SET hub_username = ?1, hub_nickname = ?2, hub_avatar = ?3, updated_at = ?4 WHERE user_id = ?5',
         ).bind(profile.username, profile.nickname, profile.avatar, now, effectiveUserId).run();
@@ -378,7 +394,7 @@ async function handleHubOAuthCallback(request, env) {
         if (cloudUser) {
           effectiveUserId = Number(cloudUser.id);
         } else {
-          const subject = `hub:${hubUid}`;
+          const subject = profile.microsoftSubject || `hub:${hubUid}`;
           await env.DB.prepare(
             `INSERT INTO users (subject, display_name, email, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?4)
@@ -455,10 +471,18 @@ async function pollHubAuth(request, env) {
       await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
       return { status: 'error', error: 'The Sytronic Cloud account for this Sytronic Hub profile could not be found.' };
     }
-    const session = await createCloudSession(env, user.id);
+    const session = await createCloudSession(env, user.id, 'hub');
     const hub = await hubSummary(env, user.id);
     await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
-    return { status: 'success', token: session.token, expiresAt: session.expiresAt, user: userJson(user), hub };
+    return {
+      status: 'success',
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: userJson(user),
+      hub,
+      signInMethod: 'hub',
+      microsoftLinked: microsoftLinkedFromSubject(user.subject),
+    };
   }
   const hub = await hubSummary(env, row.user_id);
   await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
@@ -555,6 +579,8 @@ async function summary(env, user) {
     },
     backups: (backupsQuery.results || []).map(backupMeta),
     hub: await hubSummary(env, user.id),
+    signInMethod: user.auth_method === 'hub' ? 'hub' : 'microsoft',
+    microsoftLinked: microsoftLinkedFromSubject(user.subject),
   };
 }
 
@@ -654,8 +680,15 @@ async function handle(request, env) {
       .bind(subject, displayName, email, nowIso)
       .run();
     const user = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE subject = ?1').bind(subject).first();
-    const session = await createCloudSession(env, user.id);
-    return json({ token: session.token, expiresAt: session.expiresAt, user: userJson(user), hub: await hubSummary(env, user.id) });
+    const session = await createCloudSession(env, user.id, 'microsoft');
+    return json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: userJson(user),
+      hub: await hubSummary(env, user.id),
+      signInMethod: 'microsoft',
+      microsoftLinked: microsoftLinkedFromSubject(user.subject),
+    });
   }
   if (path === '/api/auth/logout') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
