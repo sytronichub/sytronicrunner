@@ -4,6 +4,8 @@ const decoder = new TextDecoder();
 const MAX_BODY_BYTES = 2_000_000;
 const MAX_BACKUPS = 10;
 const MAX_SESSION_SECONDS = 7 * 24 * 60 * 60;
+const HUB_OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+const HUB_PRESENCE_TTL_MS = 3 * 60 * 1000;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -155,11 +157,360 @@ async function currentSession(request, env) {
   return { tokenHash, user: row };
 }
 
+async function createCloudSession(env, userId) {
+  const token = randomToken(32);
+  const tokenHash = await digestHex(token);
+  const now = new Date();
+  const days = Math.max(1, Math.min(180, Number(env.SESSION_DAYS) || 30));
+  const expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)')
+    .bind(tokenHash, userId, now.toISOString(), expiresAt)
+    .run();
+  await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?1').bind(now.toISOString()).run();
+  return { token, expiresAt };
+}
+
 function userJson(row) {
   return {
     id: Number(row.id),
     displayName: row.display_name,
     email: row.email || '',
+  };
+}
+
+function emptyHubSummary() {
+  return { linked: false, hub: null, sharing: { playtime: false, status: false }, linkedAt: null };
+}
+
+function hubSummaryFromRow(row) {
+  if (!row) return emptyHubSummary();
+  return {
+    linked: true,
+    hub: {
+      uid: Number(row.hub_uid),
+      username: row.hub_username || '',
+      nickname: row.hub_nickname || '',
+      avatarUrl: row.hub_avatar || null,
+    },
+    sharing: {
+      playtime: Boolean(row.share_playtime),
+      status: Boolean(row.share_status),
+    },
+    linkedAt: row.linked_at || null,
+  };
+}
+
+async function hubSummary(env, userId) {
+  const row = await env.DB.prepare('SELECT * FROM hub_links WHERE user_id = ?1').bind(userId).first();
+  return hubSummaryFromRow(row);
+}
+
+function hubConfig(env) {
+  const origin = String(env.SYTRONIC_HUB_ORIGIN || 'https://account.sytronichub.com').replace(/\/+$/, '');
+  const clientId = String(env.SYTRONIC_HUB_CLIENT_ID || '').trim();
+  const clientSecret = String(env.SYTRONIC_HUB_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) throw new HttpError(503, 'Sytronic Hub single sign-on is not configured yet.');
+  return { origin, clientId, clientSecret };
+}
+
+function hubRedirectUri(env, request) {
+  return String(env.SYTRONIC_HUB_REDIRECT_URI || `${new URL(request.url).origin}/api/hub/oauth/callback`);
+}
+
+function hubAuthorizeUrl(env, request, state) {
+  const config = hubConfig(env);
+  const params = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: hubRedirectUri(env, request),
+    response_type: 'code',
+    scope: 'profile email identities',
+    state,
+  });
+  return `${config.origin}/oauth/authorize?${params.toString()}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function htmlPage(title, message, ok = true, status = 200) {
+  return new Response(
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      `<title>${escapeHtml(title)} · Sytronic Runner</title>` +
+      '<style>body{margin:0;background:#f7f5f1;color:#272b2d;font:15px/1.65 system-ui,"Segoe UI",sans-serif}main{max-width:540px;margin:12vh auto;padding:28px 30px;border:1px solid #e5e1d9;border-radius:12px;background:#fff}i{display:block;width:38px;height:6px;margin-bottom:20px;border-radius:99px;background:' +
+      (ok ? '#ef5b27' : '#b6462d') +
+      '}h1{margin:0 0 8px;font-size:22px;line-height:1.3}p{margin:0;color:#62686b}</style>' +
+      `<main><i></i><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></main></html>`,
+    {
+      status,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+      },
+    },
+  );
+}
+
+async function markHubStateError(env, state, message) {
+  await env.DB.prepare("UPDATE hub_oauth_states SET status = 'error', error = ?1 WHERE state = ?2")
+    .bind(normalizeText(message, 300) || 'Sytronic Hub connection failed.', state)
+    .run();
+}
+
+async function hubExchangeCode(env, request, code) {
+  const config = hubConfig(env);
+  let response;
+  try {
+    response = await fetch(`${config.origin}/oauth/token`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        accept: 'application/json',
+        'user-agent': 'Sytronic-Runner-Cloud/1',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: hubRedirectUri(env, request),
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+      }).toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new HttpError(502, 'Could not reach Sytronic Hub. Please try connecting again.');
+  }
+  if (!response.ok) throw new HttpError(502, 'Sytronic Hub did not accept the authorization. Please try again.');
+  const data = await response.json().catch(() => ({}));
+  if (!data.access_token) throw new HttpError(502, 'Sytronic Hub did not issue an access token. Please try again.');
+  return data;
+}
+
+async function hubUserInfo(env, accessToken) {
+  const config = hubConfig(env);
+  let response;
+  try {
+    response = await fetch(`${config.origin}/oauth/userinfo`, {
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        accept: 'application/json',
+        'user-agent': 'Sytronic-Runner-Cloud/1',
+      },
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new HttpError(502, 'Could not read your Sytronic Hub profile. Please try connecting again.');
+  }
+  if (!response.ok) throw new HttpError(502, 'Sytronic Hub did not return your profile. Please try again.');
+  const data = await response.json().catch(() => ({}));
+  const hubUid = Number(data.uid);
+  if (!Number.isSafeInteger(hubUid) || hubUid <= 0) {
+    throw new HttpError(502, 'Sytronic Hub returned an invalid account identifier.');
+  }
+  return {
+    uid: hubUid,
+    username: normalizeText(data.username, 100),
+    nickname: normalizeText(data.nickname || data.username || 'Sytronic Hub user', 120) || 'Sytronic Hub user',
+    avatar: normalizeText(data.avatar || '', 500),
+    email: normalizeText(data.email || '', 254),
+    microsoftSubject: normalizeText(data.linked_microsoft_subject || '', 220),
+  };
+}
+
+async function handleHubOAuthCallback(request, env) {
+  const url = new URL(request.url);
+  const state = normalizeText(url.searchParams.get('state'), 300);
+  const code = String(url.searchParams.get('code') || '');
+  const oauthError = String(url.searchParams.get('error') || '');
+  if (!state) return htmlPage('Could not connect Sytronic Hub', 'The authorization response is missing its state. Please try connecting again from Sytronic Runner.', false, 400);
+  const row = await env.DB.prepare('SELECT * FROM hub_oauth_states WHERE state = ?1').bind(state).first();
+  if (!row || Date.parse(row.expires_at) <= Date.now()) {
+    return htmlPage('Connection expired', 'This Sytronic Hub connection request has expired. Please start again from Sytronic Runner.', false, 400);
+  }
+  if (row.status !== 'pending') {
+    return htmlPage('Connection already handled', 'This Sytronic Hub connection request was already used. Please start again from Sytronic Runner.', false, 409);
+  }
+  if (oauthError || !code) {
+    const message = oauthError === 'access_denied'
+      ? 'Sytronic Hub authorization was cancelled.'
+      : 'Sytronic Hub did not authorize the connection. Please try again.';
+    await markHubStateError(env, state, message);
+    return htmlPage('Connection cancelled', message, false, 400);
+  }
+
+  try {
+    const token = await hubExchangeCode(env, request, code);
+    const profile = await hubUserInfo(env, token.access_token);
+    const now = new Date().toISOString();
+    const hubUid = profile.uid;
+    let effectiveUserId = row.user_id ? Number(row.user_id) : null;
+
+    if (row.mode === 'link') {
+      if (!effectiveUserId) throw new HttpError(400, 'This link request is missing its cloud account. Start again from Sytronic Runner.');
+      const current = await env.DB.prepare('SELECT user_id FROM hub_links WHERE user_id = ?1').bind(effectiveUserId).first();
+      if (current) throw new HttpError(409, 'This Sytronic Cloud account is already linked to a Sytronic Hub account. Unlink it first.');
+      const other = await env.DB.prepare('SELECT user_id FROM hub_links WHERE hub_uid = ?1').bind(hubUid).first();
+      if (other) throw new HttpError(409, 'This Sytronic Hub account is already linked to another Sytronic Cloud account.');
+      await env.DB.prepare(
+        `INSERT INTO hub_links
+          (user_id, hub_uid, hub_username, hub_nickname, hub_avatar, share_playtime, share_status, linked_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6, ?6)`,
+      ).bind(effectiveUserId, hubUid, profile.username, profile.nickname, profile.avatar, now).run();
+    } else if (row.mode === 'login') {
+      const existingLink = await env.DB.prepare('SELECT * FROM hub_links WHERE hub_uid = ?1').bind(hubUid).first();
+      if (existingLink) {
+        effectiveUserId = Number(existingLink.user_id);
+        await env.DB.prepare(
+          'UPDATE hub_links SET hub_username = ?1, hub_nickname = ?2, hub_avatar = ?3, updated_at = ?4 WHERE user_id = ?5',
+        ).bind(profile.username, profile.nickname, profile.avatar, now, effectiveUserId).run();
+      } else {
+        let cloudUser = null;
+        if (profile.microsoftSubject) {
+          cloudUser = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1').bind(profile.microsoftSubject).first();
+        }
+        if (cloudUser) {
+          effectiveUserId = Number(cloudUser.id);
+        } else {
+          const subject = `hub:${hubUid}`;
+          await env.DB.prepare(
+            `INSERT INTO users (subject, display_name, email, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(subject) DO UPDATE SET display_name = excluded.display_name, email = excluded.email, updated_at = excluded.updated_at`,
+          ).bind(subject, profile.nickname, profile.email, now).run();
+          cloudUser = await env.DB.prepare('SELECT id FROM users WHERE subject = ?1').bind(subject).first();
+          effectiveUserId = Number(cloudUser.id);
+        }
+        const current = await env.DB.prepare('SELECT * FROM hub_links WHERE user_id = ?1').bind(effectiveUserId).first();
+        if (current) throw new HttpError(409, 'The linked Microsoft account is already connected to a different Sytronic Hub account.');
+        await env.DB.prepare(
+          `INSERT INTO hub_links
+            (user_id, hub_uid, hub_username, hub_nickname, hub_avatar, share_playtime, share_status, linked_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6, ?6)`,
+        ).bind(effectiveUserId, hubUid, profile.username, profile.nickname, profile.avatar, now).run();
+      }
+    } else {
+      throw new HttpError(400, 'Unknown Sytronic Hub connection mode.');
+    }
+    await env.DB.prepare(
+      "UPDATE hub_oauth_states SET status = 'completed', error = NULL, user_id = ?1, hub_uid = ?2 WHERE state = ?3",
+    ).bind(effectiveUserId, hubUid, state).run();
+    return htmlPage('Sytronic Hub connected', 'Your Sytronic Hub account is connected. You can close this window and return to Sytronic Runner.', true, 200);
+  } catch (error) {
+    const message = error instanceof HttpError ? error.message : 'Sytronic Hub connection failed. Please try again.';
+    await markHubStateError(env, state, message);
+    return htmlPage('Could not connect Sytronic Hub', message, false, error instanceof HttpError ? error.status : 500);
+  }
+}
+
+async function startHubAuth(request, env, user) {
+  const body = await readJson(request, 8_192);
+  const mode = body.mode === 'link' ? 'link' : body.mode === 'login' ? 'login' : '';
+  if (!mode) throw new HttpError(400, 'Choose Sytronic Hub sign-in or account linking.');
+  let userId = null;
+  if (mode === 'link') {
+    if (!user) throw new HttpError(401, 'Sign in to Sytronic Cloud before connecting a Sytronic Hub account.');
+    const current = await env.DB.prepare('SELECT user_id FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+    if (current) throw new HttpError(409, 'This Sytronic Cloud account is already linked. Unlink your current Sytronic Hub account first.');
+    userId = Number(user.id);
+  }
+  const state = randomToken(32);
+  const pollToken = randomToken(32);
+  const pollHash = await digestHex(pollToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + HUB_OAUTH_STATE_TTL_MS).toISOString();
+  await env.DB.prepare('DELETE FROM hub_oauth_states WHERE expires_at <= ?1').bind(now.toISOString()).run();
+  await env.DB.prepare(
+    `INSERT INTO hub_oauth_states (state, poll_hash, mode, user_id, status, created_at, expires_at)
+     VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)`,
+  ).bind(state, pollHash, mode, userId, now.toISOString(), expiresAt).run();
+  return { authorizeUrl: hubAuthorizeUrl(env, request, state), pollToken, expiresAt };
+}
+
+async function pollHubAuth(request, env) {
+  const body = await readJson(request, 4_096);
+  const pollToken = normalizeText(body.pollToken, 200);
+  if (!pollToken) throw new HttpError(400, 'Sytronic Hub sign-in is missing its polling token.');
+  const row = await env.DB.prepare('SELECT * FROM hub_oauth_states WHERE poll_hash = ?1').bind(await digestHex(pollToken)).first();
+  if (!row) return { status: 'expired' };
+  if (Date.parse(row.expires_at) <= Date.now()) {
+    await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
+    return { status: 'expired' };
+  }
+  if (row.status === 'pending') return { status: 'pending' };
+  if (row.status === 'error') {
+    await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
+    return { status: 'error', error: row.error || 'Sytronic Hub connection failed. Please try again.' };
+  }
+  if (row.status !== 'completed') return { status: 'error', error: 'Sytronic Hub connection did not complete.' };
+  if (row.mode === 'login') {
+    const user = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE id = ?1').bind(row.user_id).first();
+    if (!user) {
+      await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
+      return { status: 'error', error: 'The Sytronic Cloud account for this Sytronic Hub profile could not be found.' };
+    }
+    const session = await createCloudSession(env, user.id);
+    const hub = await hubSummary(env, user.id);
+    await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
+    return { status: 'success', token: session.token, expiresAt: session.expiresAt, user: userJson(user), hub };
+  }
+  const hub = await hubSummary(env, row.user_id);
+  await env.DB.prepare('DELETE FROM hub_oauth_states WHERE state = ?1').bind(row.state).run();
+  return { status: 'success', hub };
+}
+
+async function verifyHubProfileSecret(request, env) {
+  const expected = String(env.SYTRONIC_HUB_PROFILE_SECRET || '');
+  if (!expected) throw new HttpError(503, 'Sytronic Hub profile sharing is not configured yet.');
+  const header = request.headers.get('authorization') || '';
+  if (!header.startsWith('Bearer ')) throw new HttpError(401, 'Sytronic Hub profile authorization is missing.');
+  const presented = new TextEncoder().encode(header.slice(7));
+  const wanted = new TextEncoder().encode(expected);
+  let difference = presented.length ^ wanted.length;
+  const length = Math.max(presented.length, wanted.length);
+  for (let index = 0; index < length; index += 1) {
+    difference |= (presented[index] || 0) ^ (wanted[index] || 0);
+  }
+  if (difference !== 0) throw new HttpError(401, 'Sytronic Hub profile authorization is invalid.');
+}
+
+async function sharedHubProfile(env, hubUid) {
+  const link = await env.DB.prepare('SELECT * FROM hub_links WHERE hub_uid = ?1').bind(hubUid).first();
+  if (!link) return { linked: false };
+  const playtime = {
+    shared: Boolean(link.share_playtime),
+    totalSeconds: 0,
+    lastPlayedAt: null,
+  };
+  if (link.share_playtime) {
+    const total = await env.DB.prepare(
+      'SELECT COALESCE(SUM(duration_seconds), 0) AS totalSeconds, MAX(ended_at) AS lastPlayedAt FROM play_sessions WHERE user_id = ?1',
+    ).bind(link.user_id).first();
+    playtime.totalSeconds = Number(total?.totalSeconds) || 0;
+    playtime.lastPlayedAt = total?.lastPlayedAt || null;
+  }
+  const status = { shared: Boolean(link.share_status), playing: null };
+  if (link.share_status) {
+    const presence = await env.DB.prepare('SELECT game_name, started_at, last_seen_at FROM hub_presence WHERE user_id = ?1').bind(link.user_id).first();
+    if (presence) {
+      const age = Date.now() - Date.parse(presence.last_seen_at);
+      if (Number.isFinite(age) && age >= 0 && age <= HUB_PRESENCE_TTL_MS) {
+        status.playing = { gameName: presence.game_name, startedAt: presence.started_at, lastSeenAt: presence.last_seen_at };
+      }
+    }
+  }
+  return {
+    linked: true,
+    hubUid: Number(link.hub_uid),
+    updatedAt: link.updated_at,
+    playtime,
+    status,
   };
 }
 
@@ -203,6 +554,7 @@ async function summary(env, user) {
       games,
     },
     backups: (backupsQuery.results || []).map(backupMeta),
+    hub: await hubSummary(env, user.id),
   };
 }
 
@@ -302,21 +654,39 @@ async function handle(request, env) {
       .bind(subject, displayName, email, nowIso)
       .run();
     const user = await env.DB.prepare('SELECT id, subject, display_name, email FROM users WHERE subject = ?1').bind(subject).first();
-    const token = randomToken(32);
-    const tokenHash = await digestHex(token);
-    const days = Math.max(1, Math.min(180, Number(env.SESSION_DAYS) || 30));
-    const expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-    await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)')
-      .bind(tokenHash, user.id, nowIso, expiresAt)
-      .run();
-    await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?1').bind(nowIso).run();
-    return json({ token, expiresAt, user: userJson(user) });
+    const session = await createCloudSession(env, user.id);
+    return json({ token: session.token, expiresAt: session.expiresAt, user: userJson(user), hub: await hubSummary(env, user.id) });
   }
   if (path === '/api/auth/logout') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
     const { tokenHash } = await currentSession(request, env);
     await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(tokenHash).run();
     return json({ ok: true });
+  }
+
+  if (path === '/api/hub/oauth/callback') {
+    if (method !== 'GET') return methodNotAllowed(['GET']);
+    return handleHubOAuthCallback(request, env);
+  }
+  if (path === '/api/hub/auth/poll') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    return json(await pollHubAuth(request, env));
+  }
+  if (path === '/api/hub/auth/start') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    let hubAuthUser = null;
+    if ((request.headers.get('authorization') || '').startsWith('Bearer ')) {
+      hubAuthUser = (await currentSession(request, env)).user;
+    }
+    return json(await startHubAuth(request, env, hubAuthUser));
+  }
+  if (path.startsWith('/api/hub/profile/')) {
+    if (method !== 'GET') return methodNotAllowed(['GET']);
+    await verifyHubProfileSecret(request, env);
+    const rawUid = decodeURIComponent(path.slice('/api/hub/profile/'.length));
+    const hubUid = Number(rawUid);
+    if (!Number.isSafeInteger(hubUid) || hubUid <= 0) throw new HttpError(404, 'Sytronic Hub profile not found.');
+    return json(await sharedHubProfile(env, hubUid));
   }
 
   const auth = await currentSession(request, env);
@@ -355,6 +725,57 @@ async function handle(request, env) {
     await env.DB.batch(statements);
     return json({ ok: true, accepted: sessions.length });
   }
+  if (path === '/api/hub/sharing') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    const body = await readJson(request, 4_096);
+    if (typeof body.sharePlaytime !== 'boolean' || typeof body.shareStatus !== 'boolean') {
+      throw new HttpError(400, 'Choose whether to share playtime and current game status.');
+    }
+    const link = await env.DB.prepare('SELECT user_id FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+    if (!link) throw new HttpError(409, 'Connect a Sytronic Hub account first.');
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      'UPDATE hub_links SET share_playtime = ?1, share_status = ?2, updated_at = ?3 WHERE user_id = ?4',
+    ).bind(body.sharePlaytime ? 1 : 0, body.shareStatus ? 1 : 0, now, user.id).run();
+    if (!body.shareStatus) {
+      await env.DB.prepare('DELETE FROM hub_presence WHERE user_id = ?1').bind(user.id).run();
+    }
+    return json({ hub: await hubSummary(env, user.id) });
+  }
+  if (path === '/api/hub/link') {
+    if (method !== 'DELETE') return methodNotAllowed(['DELETE']);
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM hub_links WHERE user_id = ?1').bind(user.id),
+      env.DB.prepare('DELETE FROM hub_presence WHERE user_id = ?1').bind(user.id),
+      env.DB.prepare('DELETE FROM hub_oauth_states WHERE user_id = ?1').bind(user.id),
+    ]);
+    return json({ ok: true, hub: emptyHubSummary() });
+  }
+  if (path === '/api/hub/presence') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    const body = await readJson(request, 4_096);
+    if (body.playing === null || body.playing === undefined) {
+      await env.DB.prepare('DELETE FROM hub_presence WHERE user_id = ?1').bind(user.id).run();
+      return json({ ok: true });
+    }
+    const profileId = normalizeText(body.playing.profileId, 100);
+    const gameName = normalizeText(body.playing.gameName, 80);
+    const started = Date.parse(body.playing.startedAt);
+    if (!profileId || !gameName || !Number.isFinite(started)) throw new HttpError(400, 'Invalid current game status.');
+    const link = await env.DB.prepare('SELECT user_id, share_status FROM hub_links WHERE user_id = ?1').bind(user.id).first();
+    if (!link || !link.share_status) return json({ ok: true });
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO hub_presence (user_id, profile_id, game_name, started_at, last_seen_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(user_id) DO UPDATE SET
+         profile_id = excluded.profile_id,
+         game_name = excluded.game_name,
+         started_at = excluded.started_at,
+         last_seen_at = excluded.last_seen_at`,
+    ).bind(user.id, profileId, gameName, new Date(started).toISOString(), now).run();
+    return json({ ok: true });
+  }
   if (path === '/api/backups') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
     return createBackup(request, env, user);
@@ -384,6 +805,9 @@ async function handle(request, env) {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM backups WHERE user_id = ?1').bind(user.id),
       env.DB.prepare('DELETE FROM play_sessions WHERE user_id = ?1').bind(user.id),
+      env.DB.prepare('DELETE FROM hub_presence WHERE user_id = ?1').bind(user.id),
+      env.DB.prepare('DELETE FROM hub_links WHERE user_id = ?1').bind(user.id),
+      env.DB.prepare('DELETE FROM hub_oauth_states WHERE user_id = ?1').bind(user.id),
       env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(user.id),
       env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user.id),
     ]);
@@ -410,4 +834,8 @@ export const cloudInternals = {
   validateBackup,
   digestHex,
   base64UrlBytes,
+  hubSummaryFromRow,
+  hubAuthorizeUrl,
+  emptyHubSummary,
+  escapeHtml,
 };

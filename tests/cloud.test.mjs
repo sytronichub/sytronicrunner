@@ -134,4 +134,112 @@ test('cloud Worker helpers clamp play sessions and validate text backups', async
   assert.throws(() => cloudInternals.validateBackup({ schema: 'sytronic-runner-text-backup', version: 1, profiles: [{ id: 'p1', name: 'Game' }, { id: 'p1', name: 'Again' }], settings: {} }), /duplicate/);
   const digest = await cloudInternals.digestHex('abc');
   assert.equal(digest, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  const hub = cloudInternals.hubSummaryFromRow({
+    hub_uid: 42,
+    hub_username: 'alice',
+    hub_nickname: 'Alice',
+    hub_avatar: '',
+    share_playtime: 1,
+    share_status: 0,
+    linked_at: '2026-12-26T00:00:00.000Z',
+  });
+  assert.equal(hub.linked, true);
+  assert.equal(hub.hub.uid, 42);
+  assert.equal(hub.sharing.playtime, true);
+  assert.equal(hub.sharing.status, false);
+  const authorize = new URL(cloudInternals.hubAuthorizeUrl({
+    SYTRONIC_HUB_ORIGIN: 'https://account.example',
+    SYTRONIC_HUB_CLIENT_ID: 'runner-client',
+    SYTRONIC_HUB_CLIENT_SECRET: 'runner-secret',
+    SYTRONIC_HUB_REDIRECT_URI: 'https://cloud.example/api/hub/oauth/callback',
+  }, new Request('https://cloud.example/api/hub/auth/start'), 'state-123'));
+  assert.equal(authorize.origin, 'https://account.example');
+  assert.equal(authorize.pathname, '/oauth/authorize');
+  assert.equal(authorize.searchParams.get('client_id'), 'runner-client');
+  assert.equal(authorize.searchParams.get('redirect_uri'), 'https://cloud.example/api/hub/oauth/callback');
+  assert.equal(authorize.searchParams.get('state'), 'state-123');
+  assert.equal(authorize.searchParams.get('scope'), 'profile email identities');
+});
+
+test('cloud account manager links a Sytronic Hub account and updates sharing/presence', async (t) => {
+  const dataDir = makeTempDir(t);
+  let changes = 0;
+  let presenceBody = null;
+  const fetchImpl = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith('/api/hub/auth/start')) {
+      assert.equal(options.headers.Authorization, 'Bearer cloud-session-secret');
+      assert.equal(JSON.parse(options.body).mode, 'link');
+      return new Response(JSON.stringify({ authorizeUrl: 'https://account.example/oauth/authorize?state=s', pollToken: 'poll-secret', expiresAt: '2099-01-01T00:00:00.000Z' }), { status: 200 });
+    }
+    if (target.endsWith('/api/hub/auth/poll')) {
+      assert.equal(options.headers.Authorization, undefined);
+      return new Response(JSON.stringify({
+        status: 'success',
+        hub: { linked: true, hub: { uid: 42, username: 'alice', nickname: 'Alice', avatarUrl: null }, sharing: { playtime: false, status: false }, linkedAt: '2026-12-26T00:00:00.000Z' },
+      }), { status: 200 });
+    }
+    if (target.endsWith('/api/hub/sharing')) {
+      const body = JSON.parse(options.body);
+      assert.equal(body.sharePlaytime, true);
+      assert.equal(body.shareStatus, true);
+      return new Response(JSON.stringify({
+        hub: { linked: true, hub: { uid: 42, username: 'alice', nickname: 'Alice', avatarUrl: null }, sharing: { playtime: true, status: true }, linkedAt: '2026-12-26T00:00:00.000Z' },
+      }), { status: 200 });
+    }
+    if (target.endsWith('/api/hub/presence')) {
+      presenceBody = JSON.parse(options.body);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (target.endsWith('/api/hub/link') && options.method === 'DELETE') {
+      return new Response(JSON.stringify({ ok: true, hub: cloudInternals.emptyHubSummary() }), { status: 200 });
+    }
+    throw new Error(`unexpected hub test URL ${target}`);
+  };
+  const manager = new CloudAccountManager({ dataDir, fetchImpl, apiBase: 'https://cloud.test' });
+  manager.state = { token: 'cloud-session-secret', expiresAt: '2099-01-01T00:00:00.000Z', user: { id: 7, displayName: 'Cloud Tester', email: '' } };
+  manager.onChange = () => { changes += 1; };
+  const started = await manager.startHubAuth('link');
+  assert.equal(started.pollToken, 'poll-secret');
+  const result = await manager.pollHubAuth('poll-secret');
+  assert.equal(result.status, 'success');
+  assert.equal(manager.getPublicState().hub.hub.username, 'alice');
+  assert.equal(changes, 1);
+  await manager.setHubSharing(true, true);
+  assert.deepEqual(manager.getPublicState().hub.sharing, { playtime: true, status: true });
+  await manager.syncPresence({ profileId: 'game-1', gameName: 'Starlit Echo', startedAt: '2026-12-26T00:00:00.000Z' });
+  assert.equal(presenceBody.playing.gameName, 'Starlit Echo');
+  await manager.unlinkHub();
+  assert.equal(manager.getPublicState().hub.linked, false);
+});
+
+test('Sytronic Hub login flow stores the returned cloud session and does not require an existing token', async (t) => {
+  const dataDir = makeTempDir(t);
+  let startAuthHeader = 'not-called';
+  const fetchImpl = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith('/api/hub/auth/start')) {
+      startAuthHeader = options.headers.Authorization;
+      assert.equal(JSON.parse(options.body).mode, 'login');
+      return new Response(JSON.stringify({ authorizeUrl: 'https://account.example/oauth/authorize?state=s', pollToken: 'poll-login', expiresAt: '2099-01-01T00:00:00.000Z' }), { status: 200 });
+    }
+    if (target.endsWith('/api/hub/auth/poll')) {
+      return new Response(JSON.stringify({
+        status: 'success',
+        token: 'hub-cloud-session',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        user: { id: 8, displayName: 'Hub Tester', email: '' },
+        hub: { linked: true, hub: { uid: 77, username: 'hubtester', nickname: 'Hub Tester', avatarUrl: null }, sharing: { playtime: false, status: false }, linkedAt: '2026-12-26T00:00:00.000Z' },
+      }), { status: 200 });
+    }
+    throw new Error(`unexpected hub login test URL ${target}`);
+  };
+  const manager = new CloudAccountManager({ dataDir, fetchImpl, apiBase: 'https://cloud.test' });
+  await manager.startHubAuth('login');
+  assert.equal(startAuthHeader, undefined);
+  const result = await manager.pollHubAuth('poll-login');
+  assert.equal(result.status, 'success');
+  assert.equal(manager.getPublicState().signedIn, true);
+  assert.equal(manager.getPublicState().user.displayName, 'Hub Tester');
+  assert.equal(manager.getPublicState().hub.hub.uid, 77);
 });

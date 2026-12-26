@@ -22,7 +22,7 @@
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n.mjs",
-    "test": "node --test --test-isolation=none tests/backend.test.mjs tests/i18n.test.mjs tests/updates.test.mjs tests/update-installer.test.mjs tests/minecraft.test.mjs tests/cloud.test.mjs",
+    "test": "node --test --test-isolation=none tests/backend.test.mjs tests/i18n.test.mjs tests/updates.test.mjs tests/update-installer.test.mjs tests/minecraft.test.mjs tests/cloud.test.mjs tests/cloud-hub.test.mjs",
     "test:ui": "node tests/ui-smoke.mjs",
     "test:tray": "node tests/tray-smoke.mjs",
     "test:i18n": "node tests/i18n-ui-smoke.mjs",

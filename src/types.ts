@@ -144,7 +144,32 @@ export interface CloudAccountState {
   signedIn: boolean;
   user: CloudUser | null;
   expiresAt: string | null;
+  hub: CloudHubSummary;
 }
+
+export interface CloudHubAccount {
+  uid: number;
+  username: string;
+  nickname: string;
+  avatarUrl: string | null;
+}
+
+export interface CloudHubSummary {
+  linked: boolean;
+  hub: CloudHubAccount | null;
+  sharing: { playtime: boolean; status: boolean };
+  linkedAt: string | null;
+}
+
+export interface CloudHubAuthStart {
+  pollToken: string;
+  expiresAt: string;
+}
+
+export type CloudHubAuthPoll =
+  | { status: 'pending' | 'expired' }
+  | { status: 'error'; error: string }
+  | { status: 'success'; token?: string; expiresAt?: string; user?: CloudUser; hub: CloudHubSummary };
 
 export interface CloudLoginPrompt {
   userCode: string;
@@ -180,6 +205,7 @@ export interface CloudOverview {
     games: CloudGameSummary[];
   };
   backups: CloudBackupSummary[];
+  hub: CloudHubSummary;
 }
 
 export interface PlaytimeActive {
@@ -367,6 +393,11 @@ export interface SytronicBridge {
   cloudLoginCancel(): Promise<boolean>;
   cloudOpenLogin(): Promise<boolean>;
   cloudLogout(): Promise<boolean>;
+  cloudHubLoginStart(): Promise<CloudHubAuthStart>;
+  cloudHubLinkStart(): Promise<CloudHubAuthStart>;
+  cloudHubAuthPoll(pollToken: string): Promise<CloudHubAuthPoll>;
+  cloudHubSharingSet(patch: { sharePlaytime: boolean; shareStatus: boolean }): Promise<{ hub: CloudHubSummary }>;
+  cloudHubUnlink(): Promise<{ ok: boolean; hub: CloudHubSummary }>;
   cloudOverview(): Promise<CloudOverview>;
   cloudBackupCreate(): Promise<CloudBackupSummary>;
   cloudBackupRestore(backupId: string): Promise<{ restoredProfiles: number }>;

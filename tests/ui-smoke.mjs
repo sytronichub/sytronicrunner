@@ -325,9 +325,11 @@ try {
   await page.waitForSelector('.page--cloud');
   assert.match(await page.locator('.page--cloud').innerText(), /Cloud & backup/);
   assert.equal(await page.getByRole('button', { name: 'Sign in with Microsoft' }).count(), 1);
+  assert.equal(await page.locator('#cloud-hub-sign-in').count(), 1);
   assert.equal(await page.locator('.cloud-playtime-card').count(), 1);
   const cloudState = await page.evaluate(() => window.sytronic.bootstrap());
   assert.equal(cloudState.runtime.cloud.signedIn, false);
+  assert.equal(cloudState.runtime.cloud.hub.linked, false);
   assert.ok(cloudState.runtime.playtime.totalSeconds > 0, 'local playtime should be recorded while signed out');
   assert.match(await page.locator('.cloud-playtime-card').innerText(), /Local total/i);
 

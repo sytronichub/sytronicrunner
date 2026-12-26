@@ -177,7 +177,7 @@ While a profile is running, its profile and mod controls are locked. Close the g
 
 ## Sytronic Cloud (optional MVP)
 
-Sytronic Cloud is optional; local profiles, local playtime and all local features work without an account. With a Microsoft sign-in it syncs completed playtime totals and stores text configuration backups. The backend uses only Cloudflare Workers Free + D1 Free (no KV, R2, Durable Objects or telemetry).
+Sytronic Cloud is optional; local profiles, local playtime and all local features work without an account. With a Microsoft or Sytronic Hub sign-in it syncs completed playtime totals and stores text configuration backups. The backend uses only Cloudflare Workers Free + D1 Free (no KV, R2, Durable Objects or telemetry).
 
 - App source: `electron/core/cloud-account.js`, `electron/core/playtime.js`, `src/pages/CloudPage.tsx`.
 - Backend source: `cloud/` (Worker, D1 migration, wrangler config, API notes).
@@ -185,6 +185,9 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 - Text backups include game profiles, app settings and the active profile id; they exclude MOD files, saves, icons, account tokens and credentials. The newest 10 backups per user are kept.
 - Play sessions are recorded locally first, queued while offline, and uploaded idempotently after sign-in. No background cloud polling is used.
 - The app can delete individual backups or the cloud account and all cloud data. Legal pages explain the optional cloud data flow in all five languages.
+- Sytronic Hub SSO uses OAuth 2.0 through the Cloud worker. A linked Hub account can independently opt in to show the total completed playtime and the current game ("playing…") on its Hub profile. Presence is heartbeated only during a game and expires server-side after three minutes.
+- A Hub account with a linked Microsoft identity reuses the matching existing Microsoft-based Runner Cloud account on Hub sign-in (no email-only guessing); a plain Hub account can still link or sign in independently.
+- Game records and presence remain in Sytronic Cloud D1. Hub reads the shared summary server-to-server and does not store a copy. Hub sign-in/linking and Microsoft sign-in/binding live in `F:\SYHubNew\sytronichub`; setup notes are in `cloud/README.md` and `docs/RUNNER-SSO.md` there.
 
 ## 0.6.16 highlights
 
@@ -350,7 +353,8 @@ scripts/
   validate-minecraft-installers.mjs  Optional live full-game/installer validation harness
 tests/
   backend.test.mjs        13 unit/integration tests
-  cloud.test.mjs           5 playtime/local queue/cloud auth/text backup/Worker helper tests
+  cloud.test.mjs           7 playtime/local queue/cloud auth/Hub SSO manager/text backup/Worker helper tests
+  cloud-hub.test.mjs       1 Worker-route integration test for Hub link/login, sharing, presence and profile bridge
   i18n.test.mjs           4 language, fallback, and dictionary completeness tests
   updates.test.mjs        6 version-comparison, release-feed, Atom-fallback, error, and URL-safety tests
   update-installer.test.mjs  7 pause/resume/cancel, Range-retry, SHA-256, and PowerShell-helper tests

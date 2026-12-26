@@ -80,6 +80,7 @@ let cloudAuth = null;
 let playtimeTracker = null;
 let cloudHeartbeat = null;
 let cloudSyncInFlight = false;
+let presenceSyncInFlight = false;
 let launcherAwayForGame = false;
 
 function syncMinecraftAuthState() {
@@ -458,6 +459,24 @@ async function syncPendingPlaySessions() {
     // login, launch exit or Cloud page refresh.
   } finally {
     cloudSyncInFlight = false;
+  }
+}
+
+async function syncCloudPresence() {
+  if (!cloudAuth || !playtimeTracker || presenceSyncInFlight) return;
+  if (!cloudAuth.getPublicState().signedIn) return;
+  const active = playtimeTracker.getPublicState().active[0] || null;
+  presenceSyncInFlight = true;
+  try {
+    await cloudAuth.syncPresence(
+      active
+        ? { profileId: active.profileId, gameName: active.gameName, startedAt: active.startedAt }
+        : null,
+    );
+  } catch {
+    // Presence is best-effort and expires server-side if the network is down.
+  } finally {
+    presenceSyncInFlight = false;
   }
 }
 
@@ -1056,6 +1075,7 @@ function registerIpc() {
     if (result.status === 'success') {
       await syncPendingPlaySessions();
       publishCloudState();
+      void syncCloudPresence();
     }
     return result;
   });
@@ -1064,9 +1084,43 @@ function registerIpc() {
     return true;
   });
   handle('cloud:logout', async () => {
+    try {
+      await cloudAuth.syncPresence(null);
+    } catch {
+      /* Best effort; the server-side presence expires automatically. */
+    }
     await cloudAuth.logout();
     publishCloudState();
     return true;
+  });
+  const openHubAuthorize = async (mode) => {
+    const result = await cloudAuth.startHubAuth(mode);
+    const target = new URL(result.authorizeUrl);
+    if (target.protocol !== 'https:') throw new Error('Sytronic Hub sign-in must use HTTPS.');
+    await shell.openExternal(target.toString());
+    return { pollToken: result.pollToken, expiresAt: result.expiresAt };
+  };
+  handle('cloud:hub-login-start', () => openHubAuthorize('login'));
+  handle('cloud:hub-link-start', () => openHubAuthorize('link'));
+  handle('cloud:hub-auth-poll', async (pollToken) => {
+    const result = await cloudAuth.pollHubAuth(String(pollToken || ''));
+    if (result.status === 'success') {
+      if (result.token) await syncPendingPlaySessions();
+      publishCloudState();
+      void syncCloudPresence();
+    }
+    return result;
+  });
+  handle('cloud:hub-sharing-set', async (patch = {}) => {
+    const result = await cloudAuth.setHubSharing(Boolean(patch.sharePlaytime), Boolean(patch.shareStatus));
+    publishCloudState();
+    void syncCloudPresence();
+    return result;
+  });
+  handle('cloud:hub-unlink', async () => {
+    const result = await cloudAuth.unlinkHub();
+    publishCloudState();
+    return result;
   });
   handle('cloud:overview', async () => {
     await syncPendingPlaySessions();
@@ -1322,6 +1376,7 @@ async function start() {
     } catch {
       /* A missing profile should not break the launch itself. */
     }
+    void syncCloudPresence();
   });
   service.on('launch-exit', ({ profileId }) => {
     try {
@@ -1331,6 +1386,7 @@ async function start() {
       /* Keep the game exit flow working even if local stats cannot be saved. */
     }
     void syncPendingPlaySessions();
+    void syncCloudPresence();
   });
   cloudHeartbeat = setInterval(() => {
     try {
@@ -1338,9 +1394,11 @@ async function start() {
     } catch {
       /* The next heartbeat can try again. */
     }
+    if (playtimeTracker?.getPublicState().active.length) void syncCloudPresence();
   }, 30_000);
   cloudHeartbeat.unref?.();
   void syncPendingPlaySessions();
+  void syncCloudPresence();
 
   registerIpc();
   createTray();

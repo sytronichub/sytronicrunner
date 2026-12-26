@@ -4,11 +4,13 @@ import {
   Cloud,
   Copy,
   ExternalLink,
+  Link2,
   LogIn,
   LogOut,
   RefreshCw,
   RotateCcw,
   Trash2,
+  Unlink,
   X,
 } from 'lucide-react';
 import { useApp } from '../app-context';
@@ -27,7 +29,10 @@ export function CloudPage() {
   const { t } = app;
   const cloud = app.data.runtime.cloud;
   const playtime = app.data.runtime.playtime;
+  const hub = cloud.hub || { linked: false, hub: null, sharing: { playtime: false, status: false }, linkedAt: null };
   const [prompt, setPrompt] = useState<CloudLoginPrompt | null>(null);
+  const [hubFlow, setHubFlow] = useState<{ pollToken: string; expiresAt: string; mode: 'login' | 'link' } | null>(null);
+  const [hubBusy, setHubBusy] = useState<'login' | 'link' | 'sharing' | 'unlink' | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [overview, setOverview] = useState<CloudOverview | null>(null);
@@ -104,6 +109,40 @@ export function CloudPage() {
     };
   }, [prompt]);
 
+  useEffect(() => {
+    if (!hubFlow) return undefined;
+    let cancelled = false;
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const result = await window.sytronic.cloudHubAuthPoll(hubFlow.pollToken);
+        if (cancelled) return;
+        if (result.status !== 'success') {
+          if (result.status === 'pending') {
+            timer = window.setTimeout(() => void tick(), 1500);
+            return;
+          }
+          setHubFlow(null);
+          setError(result.status === 'error' ? result.error : t('cloud.hubFlowExpired'));
+          return;
+        }
+        setHubFlow(null);
+        await app.refresh();
+        const title = t(hubFlow.mode === 'login' ? 'cloud.hubLoginSuccess' : 'cloud.hubLinkSuccess');
+        app.toast(title, result.user?.displayName || result.hub?.hub?.nickname || undefined, 'success');
+      } catch (caught) {
+        if (cancelled) return;
+        setHubFlow(null);
+        setError(app.cleanError(caught));
+      }
+    };
+    timer = window.setTimeout(() => void tick(), 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [hubFlow]);
+
   const refreshOverview = async () => {
     if (refreshing || !cloud.signedIn) return;
     setRefreshing(true);
@@ -137,6 +176,51 @@ export function CloudPage() {
     await window.sytronic.cloudLoginCancel();
   };
 
+  const startHubFlow = async (mode: 'login' | 'link') => {
+    if (hubBusy || hubFlow) return;
+    setHubBusy(mode);
+    setError(null);
+    try {
+      const started = mode === 'login'
+        ? await window.sytronic.cloudHubLoginStart()
+        : await window.sytronic.cloudHubLinkStart();
+      setHubFlow({ pollToken: started.pollToken, expiresAt: started.expiresAt, mode });
+    } catch (caught) {
+      setError(app.cleanError(caught));
+    } finally {
+      setHubBusy(null);
+    }
+  };
+
+  const updateHubSharing = async (sharePlaytime: boolean, shareStatus: boolean) => {
+    if (hubBusy) return;
+    setHubBusy('sharing');
+    setError(null);
+    try {
+      await window.sytronic.cloudHubSharingSet({ sharePlaytime, shareStatus });
+      await app.refresh();
+    } catch (caught) {
+      app.toast(t('cloud.hubUpdateFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setHubBusy(null);
+    }
+  };
+
+  const unlinkHub = async () => {
+    if (hubBusy || !window.confirm(t('cloud.hubUnlinkConfirm'))) return;
+    setHubBusy('unlink');
+    setError(null);
+    try {
+      await window.sytronic.cloudHubUnlink();
+      await app.refresh();
+      app.toast(t('cloud.hubUnlinked'), undefined, 'success');
+    } catch (caught) {
+      app.toast(t('cloud.hubUnlinkFailed'), app.cleanError(caught), 'error');
+    } finally {
+      setHubBusy(null);
+    }
+  };
+
   const copyLoginCode = async (code: string) => {
     try {
       await window.sytronic.copyText(code);
@@ -150,6 +234,7 @@ export function CloudPage() {
   const signOut = async () => {
     if (!window.confirm(t('cloud.signOutConfirm'))) return;
     setError(null);
+    setHubFlow(null);
     try {
       await window.sytronic.cloudLogout();
       await app.refresh();
@@ -304,6 +389,19 @@ export function CloudPage() {
     <div className="page page--cloud">
       <PageHead title={t('cloud.title')} subtitle={t('cloud.subtitle')} />
       {error ? <div className="cloud-error form-error" role="alert">{error}</div> : null}
+      {hubFlow ? (
+        <div className="panel cloud-hub-wait" role="status">
+          <Spinner size={18} />
+          <div>
+            <strong>{t(hubFlow.mode === 'login' ? 'cloud.hubWaitingLogin' : 'cloud.hubWaitingLink')}</strong>
+            <p>{t('cloud.hubWaitingBody')}</p>
+          </div>
+          <button type="button" className="btn btn-secondary btn-compact" onClick={() => setHubFlow(null)}>
+            <X size={14} />
+            <span>{t('minecraft.cancelLogin')}</span>
+          </button>
+        </div>
+      ) : null}
 
       {!cloud.signedIn ? (
         <div className="cloud-grid cloud-grid--signed-out">
@@ -312,10 +410,16 @@ export function CloudPage() {
             <h2>{t('cloud.signInTitle')}</h2>
             <p className="settings-intro">{t('cloud.signInBody')}</p>
             {!prompt ? (
-              <button type="button" id="cloud-sign-in" className="btn btn-primary" disabled={signingIn} onClick={() => void startSignIn()}>
-                {signingIn ? <Spinner size={14} /> : <LogIn size={15} />}
-                <span>{signingIn ? t('cloud.signingIn') : t('cloud.signIn')}</span>
-              </button>
+              <div className="cloud-sign-in-actions">
+                <button type="button" id="cloud-sign-in" className="btn btn-primary" disabled={signingIn || Boolean(hubFlow) || Boolean(hubBusy)} onClick={() => void startSignIn()}>
+                  {signingIn ? <Spinner size={14} /> : <LogIn size={15} />}
+                  <span>{signingIn ? t('cloud.signingIn') : t('cloud.signIn')}</span>
+                </button>
+                <button type="button" id="cloud-hub-sign-in" className="btn btn-secondary" disabled={Boolean(hubFlow) || Boolean(hubBusy) || signingIn} onClick={() => void startHubFlow('login')}>
+                  {hubBusy === 'login' ? <Spinner size={14} /> : <Link2 size={15} />}
+                  <span>{hubBusy === 'login' ? t('cloud.hubSigningIn') : t('cloud.hubSignIn')}</span>
+                </button>
+              </div>
             ) : (
               <div className="cloud-login-box" role="status">
                 <strong>{t('minecraft.loginTitle')}</strong>
@@ -362,6 +466,62 @@ export function CloudPage() {
                 <span>{t('cloud.signOut')}</span>
               </button>
             </div>
+          </section>
+          <section className="panel cloud-hub-panel">
+            <div className="cloud-hub-heading">
+              <span className="cloud-card-icon"><Link2 size={18} /></span>
+              <div>
+                <h2>{t('cloud.hubTitle')}</h2>
+                <p>{t('cloud.hubBody')}</p>
+              </div>
+            </div>
+            {hub.linked ? (
+              <div className="cloud-hub-linked">
+                <div className="cloud-hub-identity">
+                  <strong>{hub.hub?.nickname || t('cloud.hubTitle')}</strong>
+                  <span>{hub.hub?.username ? `@${hub.hub.username}` : ''}{hub.hub?.username ? ' · ' : ''}UID {hub.hub?.uid}</span>
+                </div>
+                <button type="button" className="btn btn-danger-quiet btn-compact" disabled={Boolean(hubBusy)} onClick={() => void unlinkHub()}>
+                  {hubBusy === 'unlink' ? <Spinner size={13} /> : <Unlink size={14} />}
+                  <span>{t('cloud.hubUnlink')}</span>
+                </button>
+                <div className="cloud-hub-sharing">
+                  <label className="cloud-share-toggle">
+                    <input
+                      type="checkbox"
+                      checked={hub.sharing.playtime}
+                      disabled={Boolean(hubBusy)}
+                      onChange={(event) => void updateHubSharing(event.target.checked, hub.sharing.status)}
+                    />
+                    <span>
+                      <strong>{t('cloud.hubSharePlaytime')}</strong>
+                      <small>{t('cloud.hubSharePlaytimeHint')}</small>
+                    </span>
+                  </label>
+                  <label className="cloud-share-toggle">
+                    <input
+                      type="checkbox"
+                      checked={hub.sharing.status}
+                      disabled={Boolean(hubBusy)}
+                      onChange={(event) => void updateHubSharing(hub.sharing.playtime, event.target.checked)}
+                    />
+                    <span>
+                      <strong>{t('cloud.hubShareStatus')}</strong>
+                      <small>{t('cloud.hubShareStatusHint')}</small>
+                    </span>
+                  </label>
+                </div>
+                <p className="cloud-muted cloud-hub-note">{t('cloud.hubStorageNote')}</p>
+              </div>
+            ) : (
+              <div className="cloud-hub-unlinked">
+                <p className="cloud-muted">{t('cloud.hubBody')}</p>
+                <button type="button" id="cloud-hub-link" className="btn btn-primary btn-compact" disabled={Boolean(hubFlow) || Boolean(hubBusy)} onClick={() => void startHubFlow('link')}>
+                  {hubBusy === 'link' ? <Spinner size={14} /> : <Link2 size={14} />}
+                  <span>{hubBusy === 'link' ? t('cloud.hubConnecting') : t('cloud.hubConnect')}</span>
+                </button>
+              </div>
+            )}
           </section>
           <div className="cloud-grid">
             {playtimeCard}

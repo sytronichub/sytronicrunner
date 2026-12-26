@@ -7,6 +7,10 @@ const SESSION_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const CLOUD_SCOPE = 'openid profile email';
 const DEFAULT_API_BASE = 'https://sytronic-cloud.sytronichub.com';
 
+function emptyHubSummary() {
+  return { linked: false, hub: null, sharing: { playtime: false, status: false }, linkedAt: null };
+}
+
 function tenantBase() {
   const tenant = String(process.env.SYTRONIC_MICROSOFT_TENANT || 'common').trim() || 'common';
   return `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0`;
@@ -109,6 +113,7 @@ export class CloudAccountManager {
       signedIn: Boolean(this.state),
       user: this.state?.user || null,
       expiresAt: this.state?.expiresAt || null,
+      hub: this.state?.hub || emptyHubSummary(),
     };
   }
 
@@ -169,7 +174,7 @@ export class CloudAccountManager {
       auth: false,
     });
     if (!session?.token || !session?.user?.id) throw new Error('Sytronic Cloud did not return a session.');
-    this.state = { token: session.token, expiresAt: session.expiresAt, user: session.user };
+    this.state = { token: session.token, expiresAt: session.expiresAt, user: session.user, hub: session.hub || emptyHubSummary() };
     this.save();
     this.changed();
     return { status: 'success', account: session.user };
@@ -216,7 +221,77 @@ export class CloudAccountManager {
   }
 
   async getOverview() {
-    return this.request('/api/me');
+    const result = await this.request('/api/me');
+    if (this.state && result?.hub) {
+      this.state.hub = result.hub;
+      this.save();
+      this.changed();
+    }
+    return result;
+  }
+
+  async startHubAuth(mode) {
+    if (mode !== 'login' && mode !== 'link') throw new Error('Choose Sytronic Hub sign-in or account linking.');
+    const result = await this.request('/api/hub/auth/start', {
+      method: 'POST',
+      body: { mode },
+      auth: mode === 'link',
+    });
+    if (!result?.authorizeUrl || !result?.pollToken) {
+      throw new Error('Sytronic Cloud did not return a Sytronic Hub sign-in link.');
+    }
+    return result;
+  }
+
+  async pollHubAuth(pollToken) {
+    const result = await this.request('/api/hub/auth/poll', {
+      method: 'POST',
+      body: { pollToken },
+      auth: false,
+    });
+    if (result?.status === 'success' && result.token) {
+      if (!result.user?.id) throw new Error('Sytronic Cloud did not return a session.');
+      this.state = {
+        token: result.token,
+        expiresAt: result.expiresAt,
+        user: result.user,
+        hub: result.hub || emptyHubSummary(),
+      };
+      this.save();
+      this.changed();
+    } else if (result?.status === 'success' && result.hub && this.state) {
+      this.state.hub = result.hub;
+      this.save();
+      this.changed();
+    }
+    return result;
+  }
+
+  async setHubSharing(sharePlaytime, shareStatus) {
+    const result = await this.request('/api/hub/sharing', {
+      method: 'POST',
+      body: { sharePlaytime: Boolean(sharePlaytime), shareStatus: Boolean(shareStatus) },
+    });
+    if (this.state && result?.hub) {
+      this.state.hub = result.hub;
+      this.save();
+      this.changed();
+    }
+    return result;
+  }
+
+  async unlinkHub() {
+    const result = await this.request('/api/hub/link', { method: 'DELETE' });
+    if (this.state) {
+      this.state.hub = result?.hub || emptyHubSummary();
+      this.save();
+      this.changed();
+    }
+    return result;
+  }
+
+  async syncPresence(playing = null) {
+    return this.request('/api/hub/presence', { method: 'POST', body: { playing } });
   }
 
   async syncPlaySessions(sessions) {

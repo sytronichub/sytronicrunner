@@ -85,7 +85,12 @@ export class RunnerService extends EventEmitter {
         minecraftAccount: this.minecraftAccount || null,
         minecraftMode: this.minecraftMode,
         minecraftLocalAccount: this.minecraftLocalAccount || null,
-        cloud: this.cloudState || { signedIn: false, user: null, expiresAt: null },
+        cloud: this.cloudState || {
+          signedIn: false,
+          user: null,
+          expiresAt: null,
+          hub: { linked: false, hub: null, sharing: { playtime: false, status: false }, linkedAt: null },
+        },
         playtime: this.playtime?.getPublicState() || { totalSeconds: 0, games: [], active: [], pendingCount: 0 },
       },
     };
