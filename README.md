@@ -37,7 +37,7 @@ Website: [runner.sytronichub.com](https://runner.sytronichub.com) | Repository: 
 
 ### Project website
 
-The official site lives at [runner.sytronichub.com](https://runner.sytronichub.com), published with GitHub Pages from the generated `site/` directory. It includes an Apple-inspired product homepage, privacy policy and terms of use in the same five languages as the app (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`). The browser account console at [/account/](https://runner.sytronichub.com/account/) (and `/<locale>/account/`) uses an Xbox-inspired green profile-and-cards layout and mirrors the desktop Account settings.
+The official site lives at [runner.sytronichub.com](https://runner.sytronichub.com), published with GitHub Pages from the generated `site/` directory. It includes an Apple-inspired product homepage, privacy policy and terms of use in the same five languages as the app (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`). The browser account console at [/account/](https://runner.sytronichub.com/account/) (and `/<locale>/account/`) uses a light Xbox-inspired profile header and a real tab bar that shows one account settings panel at a time.
 
 ```powershell
 npm run site:build        # regenerate localized HTML/CSS, OG image, sitemap and CNAME
@@ -197,7 +197,7 @@ Sytronic Cloud is optional; local profiles, local playtime and all local feature
 
 - Playtime sync now records the computer name (`device_name`) from the desktop hostname for every completed session. Cloud summaries group records by game and device, and the Runner Web playtime list shows the game, session count, device name and last-played date.
 - Account display names now prefer **Hub nickname > Hub username > Microsoft name** in both the desktop app and the Web account console.
-- The Runner Web account console now uses a flat, dark Xbox-inspired layout: profile header with gamertag, tabbed settings, restrained green accents and device-aware playtime rows instead of decorative cards.
+- The Runner Web account console now uses a light, flat Xbox-inspired layout: profile header with gamertag, a tab bar that switches between overview, sharing, playtime and backups (only the selected panel is rendered), restrained green accents and device-aware playtime rows. The duplicate in-console brand row was removed because the site header already carries the Runner brand.
 - The Sytronic Account OAuth page now preserves the full OAuth query when switching languages, strips the stale `lang` override, and respects the signed-in user's chosen language over the browser's `Accept-Language`.
 
 ## 0.6.19 highlights
